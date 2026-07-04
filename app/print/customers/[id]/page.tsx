@@ -19,6 +19,7 @@ import {
 } from "@mantine/core";
 import { IconArrowLeft, IconPrinter } from "@tabler/icons-react";
 import api from "@/lib/api";
+import { useAuthStore } from "@/lib/auth-store";
 import type { CustomerHistoryResponse } from "@/types";
 import styles from "./page.module.css";
 
@@ -62,14 +63,23 @@ export default function CustomerHistoryPrintPage({
   const searchParams = useSearchParams();
   const auto = searchParams.get("auto") === "1";
   const printedRef = useRef(false);
+  const hydrateFromStorage = useAuthStore((s) => s.hydrateFromStorage);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  const token = useAuthStore((s) => s.token);
 
-  const { data, isLoading } = useQuery<CustomerHistoryResponse>({
+  useEffect(() => {
+    hydrateFromStorage();
+  }, [hydrateFromStorage]);
+
+  const { data, isLoading, isError } = useQuery<CustomerHistoryResponse>({
     queryKey: ["customer-history", customerId, "print"],
     queryFn: async () => {
       const response = await api.get(`/customers/${customerId}/history`);
       return response.data;
     },
-    enabled: Number.isFinite(customerId) && customerId > 0,
+    enabled:
+      hydrated && !!token && Number.isFinite(customerId) && customerId > 0,
+    retry: false,
   });
 
   useEffect(() => {
@@ -97,6 +107,17 @@ export default function CustomerHistoryPrintPage({
   }
 
   if (isLoading || !data || !customer) {
+    if (isError || (hydrated && !token)) {
+      return (
+        <Center py="xl">
+          <Stack align="center" gap="sm">
+            <Text c="red">تعذر تحميل كشف الحساب للطباعة. يرجى تسجيل الدخول.</Text>
+            <Button onClick={() => router.push("/login")}>تسجيل الدخول</Button>
+          </Stack>
+        </Center>
+      );
+    }
+
     return (
       <Center py="xl">
         <Loader size="lg" />

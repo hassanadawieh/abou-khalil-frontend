@@ -26,6 +26,33 @@ import api from "@/lib/api";
 import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
 
+function getApiErrorMessage(error: unknown, fallback: string): string {
+  const err = error as { response?: { data?: { message?: unknown } } };
+  const message = err.response?.data?.message;
+  if (Array.isArray(message)) return message.join(", ");
+  if (typeof message === "string" && message.trim()) return message;
+  return fallback;
+}
+
+function toCeramicPayload(form: CreateCeramicItemDto): CreateCeramicItemDto {
+  const payload: CreateCeramicItemDto = {
+    title: form.title.trim(),
+    quantity: Number(form.quantity) || 0,
+    bag: form.bag.trim(),
+    bag_quantity: Number(form.bag_quantity) || 0,
+    width: Number(form.width) || 0,
+    height: Number(form.height) || 0,
+    price: Number(form.price) || 0,
+    main_price: Number(form.main_price) || 0,
+  };
+
+  if (form.type_id != null && !Number.isNaN(form.type_id)) {
+    payload.type_id = form.type_id;
+  }
+
+  return payload;
+}
+
 const emptyForm: CreateCeramicItemDto = {
   title: "",
   quantity: 0,
@@ -76,10 +103,10 @@ export default function CeramicsPage() {
       });
       handleCloseForm();
     },
-    onError: () => {
+    onError: (error: unknown) => {
       notifications.show({
         title: "خطأ",
-        message: "فشل في إنشاء منتج السيراميك",
+        message: getApiErrorMessage(error, "فشل في إنشاء منتج السيراميك"),
         color: "red",
       });
     },
@@ -102,10 +129,10 @@ export default function CeramicsPage() {
       });
       handleCloseForm();
     },
-    onError: () => {
+    onError: (error: unknown) => {
       notifications.show({
         title: "خطأ",
-        message: "فشل في تحديث منتج السيراميك",
+        message: getApiErrorMessage(error, "فشل في تحديث منتج السيراميك"),
         color: "red",
       });
     },
@@ -162,7 +189,8 @@ export default function CeramicsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title || !form.bag) {
+    const payload = toCeramicPayload(form);
+    if (!payload.title || !payload.bag) {
       notifications.show({
         title: "تحقق",
         message: "يرجى ملء جميع الحقول المطلوبة",
@@ -171,9 +199,9 @@ export default function CeramicsPage() {
       return;
     }
     if (editingId) {
-      updateMutation.mutate({ id: editingId, dto: form });
+      updateMutation.mutate({ id: editingId, dto: payload });
     } else {
-      createMutation.mutate(form);
+      createMutation.mutate(payload);
     }
   };
 

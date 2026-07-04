@@ -19,6 +19,7 @@ import {
 } from "@mantine/core";
 import { IconArrowLeft, IconPrinter } from "@tabler/icons-react";
 import api from "@/lib/api";
+import { useAuthStore } from "@/lib/auth-store";
 import type { Invoice, InvoiceType } from "@/types";
 import styles from "./page.module.css";
 
@@ -45,6 +46,24 @@ function formatInvoiceDate(value: string | Date) {
   }).format(new Date(value));
 }
 
+function resolveUnitPrice(raw: Record<string, unknown>): number {
+  const candidates = [
+    raw.unit_price,
+    raw.price,
+    (raw.ceramicItem as Record<string, unknown> | undefined)?.price,
+    (raw.healthyItem as Record<string, unknown> | undefined)?.price,
+  ];
+
+  for (const candidate of candidates) {
+    const value = Number(candidate);
+    if (Number.isFinite(value) && value >= 0) {
+      return value;
+    }
+  }
+
+  return 0;
+}
+
 export default function StandalonePrintInvoicePage({
   params,
 }: {
@@ -60,14 +79,23 @@ export default function StandalonePrintInvoicePage({
   const auto = searchParams.get("auto") === "1";
 
   const printedRef = useRef(false);
+  const hydrateFromStorage = useAuthStore((s) => s.hydrateFromStorage);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  const token = useAuthStore((s) => s.token);
 
-  const { data: invoice, isLoading } = useQuery<Invoice>({
+  useEffect(() => {
+    hydrateFromStorage();
+  }, [hydrateFromStorage]);
+
+  const { data: invoice, isLoading, isError } = useQuery<Invoice>({
     queryKey: ["invoice", invoiceId, "print"],
     queryFn: async () => {
       const { data } = await api.get(`/invoices/${invoiceId}`);
       return data;
     },
-    enabled: Number.isFinite(invoiceId) && invoiceId > 0,
+    enabled:
+      hydrated && !!token && Number.isFinite(invoiceId) && invoiceId > 0,
+    retry: false,
   });
 
   const items = useMemo(() => {
@@ -75,15 +103,33 @@ export default function StandalonePrintInvoicePage({
     return list.map((it) => {
       const raw = it as unknown as Record<string, unknown>;
       const itemType = (raw.item_type as InvoiceType) || invoice?.type;
+      const quantity = Number(raw.quantity) || 0;
+      const unitPrice = resolveUnitPrice(raw);
+
       return {
         item_type: itemType,
         title: safeText(raw.title) || "-",
-        quantity: Number(raw.quantity) || 0,
+        quantity,
         place: safeText(raw.place) || "",
-        unitPrice: Number(raw.price) || 0,
+        unitPrice,
+        lineTotal: unitPrice * quantity,
       };
     });
   }, [invoice]);
+
+  const totals = useMemo(() => {
+    const itemsSubtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
+    const discount = Number(invoice?.discount) || 0;
+    const deliveryPrice = Number(invoice?.delivery_price) || 0;
+    const grandTotal = Math.max(itemsSubtotal - discount + deliveryPrice, 0);
+
+    return {
+      itemsSubtotal,
+      discount,
+      deliveryPrice,
+      grandTotal,
+    };
+  }, [invoice, items]);
 
   const customerName = invoice?.customer
     ? `${invoice.customer.firstName} ${invoice.customer.lastName}`
@@ -124,6 +170,17 @@ export default function StandalonePrintInvoicePage({
   }
 
   if (isLoading || !invoice) {
+    if (isError || (hydrated && !token)) {
+      return (
+        <Center py="xl">
+          <Stack align="center" gap="sm">
+            <Text c="red">تعذر تحميل الفاتورة للطباعة. يرجى تسجيل الدخول.</Text>
+            <Button onClick={() => router.push("/login")}>تسجيل الدخول</Button>
+          </Stack>
+        </Center>
+      );
+    }
+
     return (
       <Center py="xl">
         <Loader size="lg" />
@@ -235,7 +292,7 @@ export default function StandalonePrintInvoicePage({
                       <td>{it.quantity}</td>
                       <td>{it.place || "-"}</td>
                       <td>${formatMoney(it.unitPrice)}</td>
-                      <td>${formatMoney(it.unitPrice * it.quantity)}</td>
+                      <td>${formatMoney(it.lineTotal)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -271,7 +328,7 @@ export default function StandalonePrintInvoicePage({
                         المجموع الفرعي
                       </Text>
                       <Text size="sm" fw={600}>
-                        ${formatMoney(Number(invoice.amount))}
+                        ${formatMoney(totals.itemsSubtotal)}
                       </Text>
                     </Group>
                     <Group justify="space-between">
@@ -279,7 +336,7 @@ export default function StandalonePrintInvoicePage({
                         الخصم
                       </Text>
                       <Text size="sm" fw={600}>
-                        ${formatMoney(Number(invoice.discount))}
+                        ${formatMoney(totals.discount)}
                       </Text>
                     </Group>
                     <Group justify="space-between">
@@ -287,7 +344,7 @@ export default function StandalonePrintInvoicePage({
                         سعر التوصيل
                       </Text>
                       <Text size="sm" fw={600}>
-                        ${formatMoney(Number(invoice.delivery_price || 0))}
+                        ${formatMoney(totals.deliveryPrice)}
                       </Text>
                     </Group>
                     <Divider my={4} />
@@ -296,7 +353,7 @@ export default function StandalonePrintInvoicePage({
                         الإجمالي
                       </Text>
                       <Text size="md" fw={800}>
-                        ${formatMoney(Number(invoice.total_amount))}
+                        ${formatMoney(totals.grandTotal)}
                       </Text>
                     </Group>
                   </Stack>

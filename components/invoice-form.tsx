@@ -82,7 +82,7 @@ function buildCartFromInvoice(
     const itemType = (raw.item_type as InvoiceType) || invoice.type;
     const isCeramic = itemType === "ceramic";
     const title = (raw.title as string) || "Unknown Item";
-    const price = Number(raw.price) || 0;
+    const price = Number(raw.unit_price ?? raw.price) || 0;
     const main_price = Number(raw.main_price) || 0;
     const qty = Number(raw.quantity) || 1;
     const image_url = raw.image_url as string | undefined;

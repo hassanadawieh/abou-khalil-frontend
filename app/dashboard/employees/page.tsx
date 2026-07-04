@@ -80,6 +80,8 @@ export default function EmployeesPage() {
     }) => api.patch(`/employees/${id}`, dto),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["employees"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      queryClient.invalidateQueries({ queryKey: ["balance"] });
       notifications.show({
         title: "نجاح",
         message: "تم تحديث الموظف",
@@ -100,9 +102,11 @@ export default function EmployeesPage() {
     mutationFn: (id: number) => api.delete(`/employees/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["employees"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      queryClient.invalidateQueries({ queryKey: ["balance"] });
       notifications.show({
         title: "نجاح",
-        message: "تم حذف الموظف",
+        message: "تم حذف الموظف وسجلات رواتبه",
         color: "green",
       });
       closeDelete();
@@ -303,7 +307,7 @@ export default function EmployeesPage() {
         }}
         onConfirm={() => deletingId && deleteMutation.mutate(deletingId)}
         loading={deleteMutation.isPending}
-        message="هل أنت متأكد من حذف هذا الموظف؟"
+        message="هل أنت متأكد من حذف هذا الموظف؟ سيتم حذف جميع سجلات رواتبه أيضاً."
       />
     </Box>
   );

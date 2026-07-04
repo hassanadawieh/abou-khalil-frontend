@@ -56,6 +56,13 @@ interface AuthState {
   logout: () => void;
 }
 
+/** Token from Zustand, or localStorage when a new tab has not hydrated yet. */
+export function getAuthToken(): string | null {
+  const token = useAuthStore.getState().token;
+  if (token) return token;
+  return readStoredAuth().token;
+}
+
 export const useAuthStore = create<AuthState>()((set, get) => ({
   token: null,
   user: null,

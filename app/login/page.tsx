@@ -50,7 +50,7 @@ export default function LoginPage() {
 
       notifications.show({
         title: "مرحباً!",
-        message: `تم تسجيل الدخول كـ ${user.name}`,
+        message: `تم تسجيل الدخول كـ ${user.username}`,
         color: "green",
       });
 

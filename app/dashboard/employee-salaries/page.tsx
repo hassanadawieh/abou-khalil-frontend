@@ -78,21 +78,32 @@ export default function EmployeeSalariesPage() {
     },
   });
 
+  const invalidateSalaryQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+    queryClient.invalidateQueries({ queryKey: ["balance"] });
+  };
+
+  const getErrorMessage = (error: unknown, fallback: string) => {
+    const message = (
+      error as { response?: { data?: { message?: string | string[] } } }
+    )?.response?.data?.message;
+    if (Array.isArray(message)) return message.join(", ");
+    if (typeof message === "string" && message.trim()) return message;
+    return fallback;
+  };
+
   // Create salary mutation
   const createMutation = useMutation({
     mutationFn: (dto: CreateEmployeeSalaryDto) =>
       api.post("/employee-salaries", dto),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      invalidateSalaryQueries();
       reset();
       setOpened(false);
       alert("تم إنشاء سجل الراتب بنجاح");
     },
     onError: (error: unknown) => {
-      const message =
-        (error as { response?: { data?: { message?: string } } })?.response
-          ?.data?.message || "فشل في إنشاء سجل الراتب";
-      alert(message);
+      alert(getErrorMessage(error, "فشل في إنشاء سجل الراتب"));
     },
   });
 
@@ -101,17 +112,14 @@ export default function EmployeeSalariesPage() {
     mutationFn: (dto: CreateEmployeeSalaryDto) =>
       api.patch(`/employee-salaries/${editingId}`, dto),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      invalidateSalaryQueries();
       reset();
       setEditingId(null);
       setOpened(false);
       alert("تم تحديث سجل الراتب بنجاح");
     },
     onError: (error: unknown) => {
-      const message =
-        (error as { response?: { data?: { message?: string } } })?.response
-          ?.data?.message || "فشل في تحديث سجل الراتب";
-      alert(message);
+      alert(getErrorMessage(error, "فشل في تحديث سجل الراتب"));
     },
   });
 
@@ -119,14 +127,11 @@ export default function EmployeeSalariesPage() {
   const markPaidMutation = useMutation({
     mutationFn: (id: number) => api.patch(`/employee-salaries/${id}/pay`, {}),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      invalidateSalaryQueries();
       alert("تم تعيين الراتب كمدفوع");
     },
     onError: (error: unknown) => {
-      const message =
-        (error as { response?: { data?: { message?: string } } })?.response
-          ?.data?.message || "فشل في تعيين الراتب كمدفوع";
-      alert(message);
+      alert(getErrorMessage(error, "فشل في تعيين الراتب كمدفوع"));
     },
   });
 
@@ -134,26 +139,40 @@ export default function EmployeeSalariesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/employee-salaries/${id}`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employee-salaries"] });
+      invalidateSalaryQueries();
       alert("تم حذف سجل الراتب بنجاح");
     },
     onError: (error: unknown) => {
-      const message =
-        (error as { response?: { data?: { message?: string } } })?.response
-          ?.data?.message || "فشل في حذف سجل الراتب";
-      alert(message);
+      alert(getErrorMessage(error, "فشل في حذف سجل الراتب"));
     },
   });
+
+  const employeeNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const employee of employees ?? []) {
+      map.set(employee.id, employee.name);
+    }
+    return map;
+  }, [employees]);
+
+  const getSalaryEmployeeName = (salary: EmployeeSalary) => {
+    return (
+      salary.employee?.name ||
+      employeeNameById.get(salary.employee_id) ||
+      `موظف محذوف (#${salary.employee_id})`
+    );
+  };
 
   // Filter and search salaries
   const filteredSalaries = useMemo(() => {
     if (!salaries) return [];
 
     return salaries.filter((salary: EmployeeSalary) => {
-      const employeeName = (salary.employee?.name || "").toLowerCase();
+      const employeeName = getSalaryEmployeeName(salary).toLowerCase();
       const matchesSearch =
         employeeName.includes(search.toLowerCase()) ||
-        salary.id.toString().includes(search);
+        salary.id.toString().includes(search) ||
+        String(salary.employee_id).includes(search);
       const matchesStatus =
         filterStatus === null ||
         (filterStatus === "paid" && salary.paid) ||
@@ -164,10 +183,32 @@ export default function EmployeeSalariesPage() {
 
       return matchesSearch && matchesStatus && matchesMonth;
     });
-  }, [salaries, search, filterStatus, selectedYear, selectedMonth]);
+  }, [salaries, search, filterStatus, selectedYear, selectedMonth, employeeNameById]);
+
+  const yearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const years = new Set<number>([
+      currentYear - 1,
+      currentYear,
+      currentYear + 1,
+    ]);
+    for (const salary of salaries ?? []) {
+      years.add(salary.year);
+    }
+    return Array.from(years)
+      .sort((a, b) => b - a)
+      .map((year) => ({ value: String(year), label: String(year) }));
+  }, [salaries]);
 
   const handleOpenForm = () => {
-    reset();
+    const now = new Date();
+    reset({
+      employee_id: undefined,
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      amount: undefined,
+      notes: "",
+    });
     setEditingId(null);
     setOpened(true);
   };
@@ -176,24 +217,44 @@ export default function EmployeeSalariesPage() {
     setValue("employee_id", salary.employee_id);
     setValue("year", salary.year);
     setValue("month", salary.month);
-    setValue("amount", salary.amount);
+    setValue("amount", Number(salary.amount));
     setValue("paid", salary.paid);
     setValue("notes", salary.notes || "");
     setEditingId(salary.id);
     setOpened(true);
   };
 
+  const handleEmployeeChange = (value: string | null) => {
+    const employeeId = Number(value || 0);
+    setValue("employee_id", employeeId || (undefined as unknown as number));
+
+    if (!employeeId || editingId) return;
+
+    const employee = employees?.find((item) => item.id === employeeId);
+    if (employee) {
+      setValue("amount", Number(employee.salary) || 0);
+    }
+  };
+
   const onSubmit = () => {
-    // Gather all values from the form
     const employeeId = watch("employee_id");
     const year = watch("year");
     const month = watch("month");
     const amount = watch("amount");
     const notes = watch("notes");
 
-    // Validate required fields
-    if (!employeeId || year === undefined || !month || !amount) {
-      alert("يرجى ملء جميع الحقول المطلوبة");
+    if (!employeeId || year === undefined || !month) {
+      alert("يرجى اختيار الموظف والسنة والشهر");
+      return;
+    }
+
+    if (amount === undefined || amount === null || Number.isNaN(Number(amount))) {
+      alert("يرجى إدخال مبلغ الراتب");
+      return;
+    }
+
+    if (Number(amount) < 0) {
+      alert("مبلغ الراتب يجب أن يكون 0 أو أكثر");
       return;
     }
 
@@ -330,13 +391,11 @@ export default function EmployeeSalariesPage() {
             <Select
               label="السنة"
               placeholder="اختر السنة"
-              data={[
-                { value: "2024", label: "2024" },
-                { value: "2025", label: "2025" },
-                { value: "2026", label: "2026" },
-              ]}
+              data={yearOptions}
               value={selectedYear}
-              onChange={(val) => setSelectedYear(val || "2026")}
+              onChange={(val) =>
+                setSelectedYear(val || new Date().getFullYear().toString())
+              }
             />
           </Grid.Col>
           <Grid.Col span={{ base: 12, sm: 6, md: 3 }}>
@@ -388,7 +447,9 @@ export default function EmployeeSalariesPage() {
               <Table.Tbody>
                 {filteredSalaries.map((salary: EmployeeSalary) => (
                   <Table.Tr key={salary.id}>
-                    <Table.Td fw={500}>{salary.employee?.name}</Table.Td>
+                    <Table.Td fw={500}>
+                      {getSalaryEmployeeName(salary)}
+                    </Table.Td>
                     <Table.Td>
                       {salary.month}/{salary.year}
                     </Table.Td>
@@ -492,14 +553,13 @@ export default function EmployeeSalariesPage() {
               data={
                 employees?.map((emp: Employee) => ({
                   value: emp.id.toString(),
-                  label: emp.name,
+                  label: `${emp.name} — راتب أساسي: ${Number(emp.salary).toFixed(2)}`,
                 })) || []
               }
-              {...register("employee_id", {
-                required: "Employee is required",
-              })}
-              onChange={(val) => setValue("employee_id", parseInt(val || "0"))}
-              value={watch("employee_id")?.toString()}
+              onChange={handleEmployeeChange}
+              value={watch("employee_id")?.toString() || null}
+              searchable
+              nothingFoundMessage="لا يوجد موظفين"
             />
 
             <NumberInput
@@ -524,9 +584,16 @@ export default function EmployeeSalariesPage() {
 
             <NumberInput
               label="المبلغ"
-              placeholder="أدخل مبلغ الراتب"
+              placeholder="يُملأ تلقائياً من راتب الموظف"
+              description="يتم تعبئته من الراتب الأساسي عند اختيار الموظف"
               step={0.01}
-              onChange={(val) => setValue("amount", Number(val))}
+              decimalScale={2}
+              onChange={(val) =>
+                setValue(
+                  "amount",
+                  val === "" || val === undefined ? undefined : Number(val),
+                )
+              }
               value={watch("amount") ?? ""}
               min={0}
             />

@@ -198,6 +198,8 @@ export interface InvoiceItem {
   healthy_item_id?: number;
   healthyItem?: HealthyItem;
   quantity: number;
+  unit_price?: number;
+  price?: number;
   place?: string | null;
 }
 
@@ -290,7 +292,8 @@ export interface CreateEmployeeSalaryDto {
   employee_id: number;
   year: number;
   month: number;
-  amount: number;
+  /** Defaults to the employee's base salary when omitted. */
+  amount?: number;
   paid?: boolean;
   notes?: string;
 }
