@@ -33,7 +33,9 @@ import {
   IconFilter,
   IconX,
   IconTruck,
+  IconDatabaseExport,
 } from "@tabler/icons-react";
+import { notifications } from "@mantine/notifications";
 import { useQuery } from "@tanstack/react-query";
 import {
   BarChart,
@@ -112,6 +114,7 @@ export default function BalancePage() {
 
   const [draftYear, setDraftYear] = useState<string>(String(currentYear));
   const [draftMonth, setDraftMonth] = useState<string>("");
+  const [backingUp, setBackingUp] = useState(false);
   const [appliedFilter, setAppliedFilter] = useState<{
     year?: number;
     month?: number;
@@ -326,6 +329,65 @@ export default function BalancePage() {
     { name: "الصحية", value: healthyInvoicesAmount },
   ];
 
+  const handleDatabaseBackup = async () => {
+    setBackingUp(true);
+    try {
+      const response = await api.get("/backup", { responseType: "blob" });
+      const disposition = String(
+        response.headers["content-disposition"] ?? "",
+      );
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const filename =
+        match?.[1] ||
+        `abk_db_backup_${new Date().toISOString().replace(/[:.]/g, "-")}.sql.gz`;
+
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+
+      notifications.show({
+        title: "نجاح",
+        message: "تم تنزيل النسخة الاحتياطية لقاعدة البيانات",
+        color: "green",
+      });
+    } catch (error: unknown) {
+      const err = error as {
+        response?: { data?: Blob | { message?: string } };
+      };
+      let message = "فشل إنشاء النسخة الاحتياطية";
+
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text) as { message?: string };
+          if (parsed.message) message = parsed.message;
+        } catch {
+          // keep default message
+        }
+      } else if (
+        err.response?.data &&
+        typeof err.response.data === "object" &&
+        "message" in err.response.data &&
+        typeof err.response.data.message === "string"
+      ) {
+        message = err.response.data.message;
+      }
+
+      notifications.show({
+        title: "خطأ",
+        message,
+        color: "red",
+      });
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
   // ── UI ─────────────────────────────────────────────────────────────
   return (
     <Container size="xl" py="md">
@@ -337,13 +399,24 @@ export default function BalancePage() {
           </Text>
         </div>
 
-        <Badge variant="light" color="gray" size="lg">
-          {appliedFilter.year
-            ? appliedFilter.month
-              ? `الفترة: ${appliedFilter.year} / ${appliedFilter.month}`
-              : `الفترة: ${appliedFilter.year}`
-            : "الفترة: كل الوقت"}
-        </Badge>
+        <Group gap="sm" wrap="wrap">
+          <Button
+            leftSection={<IconDatabaseExport size={18} />}
+            variant="light"
+            color="teal"
+            loading={backingUp}
+            onClick={handleDatabaseBackup}
+          >
+            نسخ احتياطي لقاعدة البيانات
+          </Button>
+          <Badge variant="light" color="gray" size="lg">
+            {appliedFilter.year
+              ? appliedFilter.month
+                ? `الفترة: ${appliedFilter.year} / ${appliedFilter.month}`
+                : `الفترة: ${appliedFilter.year}`
+              : "الفترة: كل الوقت"}
+          </Badge>
+        </Group>
       </Group>
 
       {/* Year/Month filter */}
