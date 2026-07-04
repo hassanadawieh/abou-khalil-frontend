@@ -26,12 +26,43 @@ import api from "@/lib/api";
 import type { HealthyItem, CreateHealthyItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
 
-const emptyForm: CreateHealthyItemDto = {
+type HealthyFormState = {
+  title: string;
+  quantity: number | string;
+  color: string;
+  price: number | string;
+  main_price: number | string;
+  type_id?: number;
+};
+
+function toDecimal(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Number(parsed.toFixed(2));
+}
+
+function toHealthyPayload(form: HealthyFormState): CreateHealthyItemDto {
+  const payload: CreateHealthyItemDto = {
+    title: form.title.trim(),
+    quantity: toDecimal(form.quantity),
+    color: form.color.trim(),
+    price: toDecimal(form.price),
+    main_price: toDecimal(form.main_price),
+  };
+
+  if (form.type_id != null && Number(form.type_id) > 0) {
+    payload.type_id = Math.trunc(Number(form.type_id));
+  }
+
+  return payload;
+}
+
+const emptyForm: HealthyFormState = {
   title: "",
-  quantity: 0,
+  quantity: "",
   color: "",
-  price: 0,
-  main_price: 0,
+  price: "",
+  main_price: "",
   type_id: undefined,
 };
 
@@ -44,7 +75,7 @@ export default function HealthyPage() {
     useDisclosure(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [form, setForm] = useState<CreateHealthyItemDto>(emptyForm);
+  const [form, setForm] = useState<HealthyFormState>(emptyForm);
 
   const { data: items = [], isLoading } = useQuery<HealthyItem[]>({
     queryKey: ["healthy-items"],
@@ -139,7 +170,7 @@ export default function HealthyPage() {
     setEditingId(item.id);
     setForm({
       title: item.title,
-      quantity: item.quantity,
+      quantity: Number(item.quantity),
       color: item.color,
       price: Number(item.price),
       main_price: Number(item.main_price),
@@ -156,7 +187,8 @@ export default function HealthyPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title || !form.color) {
+    const payload = toHealthyPayload(form);
+    if (!payload.title || !payload.color) {
       notifications.show({
         title: "تحقق",
         message: "يرجى ملء جميع الحقول المطلوبة",
@@ -165,9 +197,9 @@ export default function HealthyPage() {
       return;
     }
     if (editingId) {
-      updateMutation.mutate({ id: editingId, dto: form });
+      updateMutation.mutate({ id: editingId, dto: payload });
     } else {
-      createMutation.mutate(form);
+      createMutation.mutate(payload);
     }
   };
 
@@ -283,12 +315,11 @@ export default function HealthyPage() {
             <Group grow>
               <NumberInput
                 label="الكمية"
-                placeholder="0"
+                placeholder="0.00"
                 min={0}
+                decimalScale={2}
                 value={form.quantity}
-                onChange={(val) =>
-                  setForm({ ...form, quantity: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, quantity: val })}
               />
               <TextInput
                 label="اللون"
@@ -307,9 +338,7 @@ export default function HealthyPage() {
                 decimalScale={2}
                 min={0}
                 value={form.price}
-                onChange={(val) =>
-                  setForm({ ...form, price: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, price: val })}
               />
               <NumberInput
                 label="سعر التكلفة"
@@ -317,9 +346,7 @@ export default function HealthyPage() {
                 decimalScale={2}
                 min={0}
                 value={form.main_price}
-                onChange={(val) =>
-                  setForm({ ...form, main_price: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, main_price: val })}
               />
             </Group>
             <Select

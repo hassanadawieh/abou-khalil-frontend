@@ -32,6 +32,7 @@ import {
   IconShoppingCart,
   IconFilter,
   IconX,
+  IconTruck,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -48,7 +49,13 @@ import {
   Legend,
 } from "recharts";
 import api from "@/lib/api";
-import { BalanceData, Expense, Invoice, EmployeeSalary } from "@/types";
+import {
+  BalanceData,
+  Expense,
+  Invoice,
+  EmployeeSalary,
+  Supplier,
+} from "@/types";
 import { useAuthStore } from "@/lib/auth-store";
 import { isSuperAdminUser } from "@/lib/roles";
 
@@ -191,9 +198,23 @@ export default function BalancePage() {
     enabled: isSuperAdmin,
   });
 
+  // 5. Suppliers
+  const { data: suppliers, isLoading: suppliersLoading } = useQuery({
+    queryKey: ["suppliers"],
+    queryFn: async () => {
+      const { data } = await api.get<Supplier[]>("/suppliers");
+      return data;
+    },
+    enabled: isSuperAdmin,
+  });
+
   const isLoading =
     isSuperAdmin &&
-    (balanceLoading || expensesLoading || invoicesLoading || salariesLoading);
+    (balanceLoading ||
+      expensesLoading ||
+      invoicesLoading ||
+      salariesLoading ||
+      suppliersLoading);
 
   if (shouldBlock) {
     return (
@@ -236,7 +257,22 @@ export default function BalancePage() {
     0,
   );
 
-  const totalInvoices = filteredInvoices.length;
+  const invoiceCount = filteredInvoices.length;
+  const ceramicInvoices = filteredInvoices.filter((i) => i.type === "ceramic");
+  const healthyInvoices = filteredInvoices.filter((i) => i.type === "healthy");
+
+  const totalInvoicesAmount = filteredInvoices.reduce(
+    (sum, inv) => sum + Number(inv.total_amount),
+    0,
+  );
+  const ceramicInvoicesAmount = ceramicInvoices.reduce(
+    (sum, inv) => sum + Number(inv.total_amount),
+    0,
+  );
+  const healthyInvoicesAmount = healthyInvoices.reduce(
+    (sum, inv) => sum + Number(inv.total_amount),
+    0,
+  );
 
   const paidSalaries = filteredSalaries.filter((s) => s.paid);
   const unpaidSalaries = filteredSalaries.filter((s) => !s.paid);
@@ -250,13 +286,20 @@ export default function BalancePage() {
     0,
   );
 
+  const suppliersList = suppliers ?? [];
+  const suppliersCount = suppliersList.length;
+  const suppliersTotalAmount = suppliersList.reduce(
+    (sum, supplier) => sum + Number(supplier.amount),
+    0,
+  );
+
   // All products prices (ceramics + healthy)
   const allProductsPrice =
     (balance?.ceramics.price ?? 0) + (balance?.healthy.price ?? 0);
   const allProductsMainPrice =
     (balance?.ceramics.main_price ?? 0) + (balance?.healthy.main_price ?? 0);
 
-  // Invoice chart data – group invoices by month
+  // Invoice chart data – group invoice amounts by month
   const invoicesByMonth: Record<string, { ceramic: number; healthy: number }> =
     {};
   for (const inv of filteredInvoices) {
@@ -264,22 +307,23 @@ export default function BalancePage() {
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     if (!invoicesByMonth[key])
       invoicesByMonth[key] = { ceramic: 0, healthy: 0 };
-    if (inv.type === "ceramic") invoicesByMonth[key].ceramic += 1;
-    else invoicesByMonth[key].healthy += 1;
+    const amount = Number(inv.total_amount) || 0;
+    if (inv.type === "ceramic") invoicesByMonth[key].ceramic += amount;
+    else invoicesByMonth[key].healthy += amount;
   }
 
   const invoiceChartData = Object.entries(invoicesByMonth)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, counts]) => ({
+    .map(([month, amounts]) => ({
       month,
-      السيراميك: counts.ceramic,
-      الصحية: counts.healthy,
+      السيراميك: amounts.ceramic,
+      الصحية: amounts.healthy,
     }));
 
-  // Pie data for product distribution
-  const productPieData = [
-    { name: "السيراميك", value: balance?.ceramics.price ?? 0 },
-    { name: "الصحية", value: balance?.healthy.price ?? 0 },
+  // Pie data for invoice amounts by type
+  const invoicePieData = [
+    { name: "السيراميك", value: ceramicInvoicesAmount },
+    { name: "الصحية", value: healthyInvoicesAmount },
   ];
 
   // ── UI ─────────────────────────────────────────────────────────────
@@ -433,7 +477,7 @@ export default function BalancePage() {
         />
       </SimpleGrid>
 
-      {/* ──── ROW 3 : Expenses, Customers, Unpaid Salaries ──── */}
+      {/* ──── ROW 3 : Expenses, Customers, Suppliers ──── */}
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="lg" mb="lg">
         {/* 7 – Expenses Total */}
         <StatCard
@@ -457,6 +501,20 @@ export default function BalancePage() {
           }
         />
 
+        {/* Suppliers */}
+        <StatCard
+          icon={<IconTruck size={28} />}
+          color="grape"
+          title="الموردين"
+          main={`${currency(suppliersTotalAmount)}`}
+          sub={`إجمالي المبالغ المستحقة`}
+          badge={`${suppliersCount} مورد`}
+          badgeColor="grape"
+        />
+      </SimpleGrid>
+
+      {/* ──── ROW 3b : Unpaid Salaries ──── */}
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="lg" mb="lg">
         {/* 10 – Unpaid Salaries */}
         <StatCard
           icon={<IconCoin size={28} />}
@@ -469,7 +527,7 @@ export default function BalancePage() {
         />
       </SimpleGrid>
 
-      {/* ──── ROW 4 : Invoices number + Chart ──── */}
+      {/* ──── ROW 4 : Invoices amount + Chart ──── */}
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg" mb="lg">
         {/* 8a – Invoices overview */}
         <Card shadow="sm" padding="xl" radius="md" withBorder>
@@ -482,7 +540,10 @@ export default function BalancePage() {
                 إجمالي الفواتير
               </Text>
               <Text fw={700} size="xl">
-                {totalInvoices}
+                {currency(totalInvoicesAmount)}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {invoiceCount} فاتورة
               </Text>
             </Stack>
           </Group>
@@ -492,24 +553,34 @@ export default function BalancePage() {
             <Text size="sm" c="dimmed">
               فواتير السيراميك
             </Text>
-            <Badge color="violet" variant="light">
-              {filteredInvoices.filter((i) => i.type === "ceramic").length}
-            </Badge>
+            <Stack gap={4} align="flex-end">
+              <Text size="sm" fw={600}>
+                {currency(ceramicInvoicesAmount)}
+              </Text>
+              <BalanceBadge color="violet">
+                {ceramicInvoices.length} فاتورة
+              </BalanceBadge>
+            </Stack>
           </Group>
           <Group justify="space-between" mb="md">
             <Text size="sm" c="dimmed">
               فواتير المنتجات الصحية
             </Text>
-            <Badge color="red" variant="light">
-              {filteredInvoices.filter((i) => i.type === "healthy").length}
-            </Badge>
+            <Stack gap={4} align="flex-end">
+              <Text size="sm" fw={600}>
+                {currency(healthyInvoicesAmount)}
+              </Text>
+              <BalanceBadge color="red">
+                {healthyInvoices.length} فاتورة
+              </BalanceBadge>
+            </Stack>
           </Group>
 
-          {/* Mini pie chart */}
+          {/* Mini pie chart – invoice amounts by type */}
           <ResponsiveContainer width="100%" height={200}>
             <PieChart>
               <Pie
-                data={productPieData}
+                data={invoicePieData}
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
@@ -519,7 +590,7 @@ export default function BalancePage() {
                   `${name} ${((percent ?? 0) * 100).toFixed(0)}%`
                 }
               >
-                {productPieData.map((_, idx) => (
+                {invoicePieData.map((_, idx) => (
                   <Cell
                     key={idx}
                     fill={CHART_COLORS[idx % CHART_COLORS.length]}
@@ -535,7 +606,7 @@ export default function BalancePage() {
         {/* 8b – Invoices Bar Chart by Month */}
         <Card shadow="sm" padding="xl" radius="md" withBorder>
           <Text fw={600} size="lg" mb="md">
-            الفواتير حسب الشهر
+            مبالغ الفواتير حسب الشهر
           </Text>
           {invoiceChartData.length === 0 ? (
             <Center h={300}>
@@ -546,8 +617,8 @@ export default function BalancePage() {
               <BarChart data={invoiceChartData}>
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="month" />
-                <YAxis allowDecimals={false} />
-                <Tooltip />
+                <YAxis />
+                <Tooltip formatter={(value) => currency(Number(value))} />
                 <Legend />
                 <Bar dataKey="السيراميك" fill="#7950f2" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="الصحية" fill="#fa5252" radius={[4, 4, 0, 0]} />
@@ -562,10 +633,7 @@ export default function BalancePage() {
         <Group justify="space-between" wrap="wrap">
           <SummaryItem
             label="إجمالي الإيرادات"
-            value={currency(
-              (balance?.sold.ceramics.price ?? 0) +
-                (balance?.sold.healthy.price ?? 0),
-            )}
+            value={currency(totalInvoicesAmount)}
             color="green"
           />
           <SummaryItem
@@ -616,6 +684,40 @@ export default function BalancePage() {
   );
 }
 
+const badgeStyles = {
+  root: {
+    height: "auto",
+    minHeight: 28,
+    paddingInline: 12,
+    paddingBlock: 6,
+    overflow: "visible" as const,
+    flexShrink: 0,
+  },
+  label: {
+    display: "block",
+    lineHeight: 1.6,
+    overflow: "visible",
+    whiteSpace: "nowrap" as const,
+    fontSize: 13,
+    fontWeight: 700,
+    paddingBottom: 1,
+  },
+};
+
+function BalanceBadge({
+  color,
+  children,
+}: {
+  color?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Badge variant="light" color={color ?? "gray"} styles={badgeStyles}>
+      {children}
+    </Badge>
+  );
+}
+
 // ── Reusable stat card ──────────────────────────────────────────────
 function StatCard({
   icon,
@@ -645,10 +747,11 @@ function StatCard({
     orange: "var(--mantine-color-orange-6)",
     lime: "var(--mantine-color-lime-6)",
     gray: "var(--mantine-color-gray-6)",
+    grape: "var(--mantine-color-grape-6)",
   };
 
   const accent = accentMap[color] ?? "var(--mantine-color-blue-6)";
-  console.log("testing for the badge color:", badgeColor);
+
   return (
     <Card
       shadow="sm"
@@ -662,50 +765,25 @@ function StatCard({
       }}
     >
       <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
-        <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Group gap="sm" wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
           <ThemeIcon size={44} radius="md" variant="light" color={color}>
             {icon}
           </ThemeIcon>
-          <Stack gap={0} style={{ minWidth: 0 }}>
+          <Stack gap={2} style={{ minWidth: 0 }}>
             <Text size="sm" c="dimmed" style={{ lineHeight: 1.5 }}>
               {title}
             </Text>
-            <Text fw={800} size="xl" style={{ lineHeight: 1.2 }}>
+            <Text fw={800} size="xl" style={{ lineHeight: 1.35 }}>
               {main}
             </Text>
-            <Text size="xs" c="dimmed" style={{ lineHeight: 1.6 }} mt={4}>
+            <Text size="xs" c="dimmed" style={{ lineHeight: 1.6 }}>
               {sub}
             </Text>
           </Stack>
         </Group>
 
         {badge && (
-          //   <Badge
-          //     variant="light"
-          //     color={badgeColor ?? "gray"}
-          //     size="xl"
-          //     styles={{
-          //       root: {
-          //         whiteSpace: "nowrap",
-          //         paddingInline: 12,
-          //         paddingBlock: 8,
-          //         height: "auto",
-          //       },
-          //       label: {
-          //         lineHeight: 1.45,
-          //         fontSize: 13,
-          //         fontWeight: 700,
-          //       },
-          //     }}
-          //   >
-          //     {badge}
-          //   </Badge>
-          <div
-            className={`flex items-center text-sm p-2 rounded-md font-bold text-white`}
-            style={{ background: badgeColor || "green" }}
-          >
-            <p>{badge}</p>
-          </div>
+          <BalanceBadge color={badgeColor ?? "gray"}>{badge}</BalanceBadge>
         )}
       </Group>
     </Card>

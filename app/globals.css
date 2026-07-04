@@ -7,6 +7,20 @@ body {
   padding: 0;
 }
 
+/* Arabic glyphs need extra vertical room inside badges */
+.mantine-Badge-root {
+  height: auto !important;
+  min-height: var(--badge-height, 1.375rem);
+  padding-block: 0.3em !important;
+  overflow: visible !important;
+}
+
+.mantine-Badge-label {
+  line-height: 1.6 !important;
+  overflow: visible !important;
+  padding-bottom: 0.1em;
+}
+
 @media (max-width: 47.99em) {
   .sidebar-root {
     overflow: hidden;

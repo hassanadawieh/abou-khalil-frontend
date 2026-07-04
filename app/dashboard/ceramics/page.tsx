@@ -34,34 +34,52 @@ function getApiErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-function toCeramicPayload(form: CreateCeramicItemDto): CreateCeramicItemDto {
+type CeramicFormState = {
+  title: string;
+  quantity: number | string;
+  bag: string;
+  bag_quantity: number | string;
+  width: number | string;
+  height: number | string;
+  price: number | string;
+  main_price: number | string;
+  type_id?: number;
+};
+
+function toDecimal(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Number(parsed.toFixed(2));
+}
+
+function toCeramicPayload(form: CeramicFormState): CreateCeramicItemDto {
   const payload: CreateCeramicItemDto = {
     title: form.title.trim(),
-    quantity: Number(form.quantity) || 0,
+    quantity: toDecimal(form.quantity),
     bag: form.bag.trim(),
-    bag_quantity: Number(form.bag_quantity) || 0,
-    width: Number(form.width) || 0,
-    height: Number(form.height) || 0,
-    price: Number(form.price) || 0,
-    main_price: Number(form.main_price) || 0,
+    bag_quantity: toDecimal(form.bag_quantity),
+    width: toDecimal(form.width),
+    height: toDecimal(form.height),
+    price: toDecimal(form.price),
+    main_price: toDecimal(form.main_price),
   };
 
-  if (form.type_id != null && !Number.isNaN(form.type_id)) {
-    payload.type_id = form.type_id;
+  if (form.type_id != null && Number(form.type_id) > 0) {
+    payload.type_id = Math.trunc(Number(form.type_id));
   }
 
   return payload;
 }
 
-const emptyForm: CreateCeramicItemDto = {
+const emptyForm: CeramicFormState = {
   title: "",
-  quantity: 0,
+  quantity: "",
   bag: "",
-  bag_quantity: 0,
-  width: 0,
-  height: 0,
-  price: 0,
-  main_price: 0,
+  bag_quantity: "",
+  width: "",
+  height: "",
+  price: "",
+  main_price: "",
   type_id: undefined,
 };
 
@@ -74,7 +92,7 @@ export default function CeramicsPage() {
     useDisclosure(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [form, setForm] = useState<CreateCeramicItemDto>(emptyForm);
+  const [form, setForm] = useState<CeramicFormState>(emptyForm);
 
   const { data: items = [], isLoading } = useQuery<CeramicItem[]>({
     queryKey: ["ceramic-items"],
@@ -169,11 +187,11 @@ export default function CeramicsPage() {
     setEditingId(item.id);
     setForm({
       title: item.title,
-      quantity: item.quantity,
+      quantity: Number(item.quantity),
       bag: item.bag,
-      bag_quantity: item.bag_quantity,
-      width: item.width,
-      height: item.height,
+      bag_quantity: Number(item.bag_quantity),
+      width: Number(item.width),
+      height: Number(item.height),
       price: Number(item.price),
       main_price: Number(item.main_price),
       type_id: item.type_id,
@@ -325,12 +343,11 @@ export default function CeramicsPage() {
             <Group grow>
               <NumberInput
                 label="الكمية"
-                placeholder="0"
+                placeholder="0.00"
                 min={0}
+                decimalScale={2}
                 value={form.quantity}
-                onChange={(val) =>
-                  setForm({ ...form, quantity: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, quantity: val })}
               />
               <TextInput
                 label="الصندوق"
@@ -343,32 +360,29 @@ export default function CeramicsPage() {
               />
               <NumberInput
                 label="كمية الصندوق"
-                placeholder="0"
+                placeholder="0.00"
                 min={0}
+                decimalScale={2}
                 value={form.bag_quantity}
-                onChange={(val) =>
-                  setForm({ ...form, bag_quantity: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, bag_quantity: val })}
               />
             </Group>
             <Group grow>
               <NumberInput
                 label="العرض (سم)"
-                placeholder="0"
+                placeholder="0.00"
                 min={0}
+                decimalScale={2}
                 value={form.width}
-                onChange={(val) =>
-                  setForm({ ...form, width: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, width: val })}
               />
               <NumberInput
                 label="الارتفاع (سم)"
-                placeholder="0"
+                placeholder="0.00"
                 min={0}
+                decimalScale={2}
                 value={form.height}
-                onChange={(val) =>
-                  setForm({ ...form, height: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, height: val })}
               />
             </Group>
             <Group grow>
@@ -378,9 +392,7 @@ export default function CeramicsPage() {
                 decimalScale={2}
                 min={0}
                 value={form.price}
-                onChange={(val) =>
-                  setForm({ ...form, price: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, price: val })}
               />
               <NumberInput
                 label="سعر التكلفة"
@@ -388,9 +400,7 @@ export default function CeramicsPage() {
                 decimalScale={2}
                 min={0}
                 value={form.main_price}
-                onChange={(val) =>
-                  setForm({ ...form, main_price: Number(val) || 0 })
-                }
+                onChange={(val) => setForm({ ...form, main_price: val })}
               />
             </Group>
             <Select
