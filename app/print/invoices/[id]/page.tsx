@@ -20,6 +20,10 @@ import {
 import { IconArrowLeft, IconPrinter } from "@tabler/icons-react";
 import api from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
+import {
+  calculateCeramicPreparation,
+  formatCeramicPreparation,
+} from "@/lib/ceramic-m2";
 import type { Invoice, InvoiceType } from "@/types";
 import styles from "./page.module.css";
 
@@ -105,14 +109,31 @@ export default function StandalonePrintInvoicePage({
       const itemType = (raw.item_type as InvoiceType) || invoice?.type;
       const quantity = Number(raw.quantity) || 0;
       const unitPrice = resolveUnitPrice(raw);
+      const isCeramic = itemType === "ceramic";
+
+      let preparation = "";
+      if (isCeramic) {
+        preparation = formatCeramicPreparation(
+          calculateCeramicPreparation(
+            quantity,
+            Number(raw.bag_quantity) || 0,
+            Number(raw.sandouq_m2) || 0,
+            Number(raw.width) || 0,
+            Number(raw.height) || 0,
+          ),
+        );
+      }
 
       return {
         item_type: itemType,
         title: safeText(raw.title) || "-",
         quantity,
+        quantityLabel: isCeramic ? `${quantity.toFixed(2)} م²` : String(quantity),
         place: safeText(raw.place) || "",
         unitPrice,
         lineTotal: unitPrice * quantity,
+        preparation,
+        isCeramic,
       };
     });
   }, [invoice]);
@@ -279,9 +300,9 @@ export default function StandalonePrintInvoicePage({
                 <thead>
                   <tr>
                     <th style={{ width: "42%" }}>المنتج</th>
-                    <th style={{ width: "10%" }}>الكمية</th>
+                    <th style={{ width: "10%" }}>المساحة</th>
                     <th style={{ width: "23%" }}>المكان</th>
-                    <th style={{ width: "12%" }}>السعر</th>
+                    <th style={{ width: "12%" }}>السعر/م²</th>
                     <th style={{ width: "13%" }}>المجموع</th>
                   </tr>
                 </thead>
@@ -289,7 +310,7 @@ export default function StandalonePrintInvoicePage({
                   {items.map((it, idx) => (
                     <tr key={`${idx}-${it.title}`}>
                       <td>{it.title}</td>
-                      <td>{it.quantity}</td>
+                      <td>{it.isCeramic ? it.quantityLabel : it.quantity}</td>
                       <td>{it.place || "-"}</td>
                       <td>${formatMoney(it.unitPrice)}</td>
                       <td>${formatMoney(it.lineTotal)}</td>
@@ -301,16 +322,18 @@ export default function StandalonePrintInvoicePage({
               <table className={styles.printTable}>
                 <thead>
                   <tr>
-                    <th style={{ width: "55%" }}>المنتج</th>
-                    <th style={{ width: "15%" }}>الكمية</th>
-                    <th style={{ width: "30%" }}>المكان</th>
+                    <th style={{ width: "30%" }}>المنتج</th>
+                    <th style={{ width: "12%" }}>المساحة</th>
+                    <th style={{ width: "38%" }}>التجهيز</th>
+                    <th style={{ width: "20%" }}>المكان</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((it, idx) => (
                     <tr key={`${idx}-${it.title}`}>
                       <td>{it.title}</td>
-                      <td>{it.quantity}</td>
+                      <td>{it.isCeramic ? it.quantityLabel : it.quantity}</td>
+                      <td>{it.preparation || "-"}</td>
                       <td>{it.place || "-"}</td>
                     </tr>
                   ))}

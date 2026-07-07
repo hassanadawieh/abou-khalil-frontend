@@ -46,6 +46,12 @@ import {
   IconHeart,
 } from "@tabler/icons-react";
 import api from "@/lib/api";
+import {
+  calculateCeramicPreparation,
+  formatCeramicDimensions,
+  formatCeramicPreparation,
+  getPieceAreaM2,
+} from "@/lib/ceramic-m2";
 import type {
   CeramicItem,
   HealthyItem,
@@ -68,6 +74,11 @@ interface CartItem {
   image_url?: string;
   details: string;
   place?: string;
+  tabliyaM2?: number;
+  sandouqM2?: number;
+  width?: number;
+  height?: number;
+  pieceAreaM2?: number;
 }
 
 // ====== Build initial cart from existing invoice ======
@@ -90,8 +101,20 @@ function buildCartFromInvoice(
     const place = (raw.place as string) || "";
 
     let details = "";
+    let tabliyaM2: number | undefined;
+    let sandouqM2: number | undefined;
+    let width: number | undefined;
+    let height: number | undefined;
+    let pieceAreaM2: number | undefined;
+
     if (isCeramic) {
-      details = `${raw.bag || ""} | ${raw.width || 0}×${raw.height || 0}cm`;
+      const found = ceramics.find((c) => c.id === itemId);
+      width = Number(raw.width ?? found?.width) || 0;
+      height = Number(raw.height ?? found?.height) || 0;
+      tabliyaM2 = Number(raw.bag_quantity ?? found?.bag_quantity) || 0;
+      sandouqM2 = Number(raw.sandouq_m2 ?? found?.sandouq_m2) || 0;
+      pieceAreaM2 = getPieceAreaM2(width, height);
+      details = formatCeramicDimensions(width, height);
     } else {
       details = (raw.color as string) || "";
     }
@@ -99,7 +122,7 @@ function buildCartFromInvoice(
     let maxQty = 9999;
     if (isCeramic) {
       const found = ceramics.find((c) => c.id === itemId);
-      if (found) maxQty = found.quantity + qty;
+      if (found) maxQty = Number(found.quantity) + qty;
     } else {
       const found = healthies.find((h) => h.id === itemId);
       if (found) maxQty = found.quantity + qty;
@@ -116,6 +139,11 @@ function buildCartFromInvoice(
       image_url,
       details,
       place,
+      tabliyaM2,
+      sandouqM2,
+      width,
+      height,
+      pieceAreaM2,
     };
   });
 }
@@ -241,11 +269,19 @@ function InvoiceFormInner({
         (c) => c.item_id === product.id && c.item_type === invoiceType,
       );
 
+      const stockM2 = Number(product.quantity) || 0;
+      const ceramic = isCeramic ? (product as CeramicItem) : null;
+      const pieceAreaM2 = ceramic
+        ? getPieceAreaM2(ceramic.width, ceramic.height)
+        : 1;
+      const addStep = isCeramic ? pieceAreaM2 || 0.01 : 1;
+
       if (existing) {
-        if (existing.quantity >= product.quantity) {
+        const nextQty = Number((existing.quantity + addStep).toFixed(2));
+        if (nextQty > existing.maxQuantity + 0.001) {
           notifications.show({
             title: "نفذ المخزون",
-            message: `لا يوجد المزيد من ${product.title}`,
+            message: `المتوفر فقط ${existing.maxQuantity.toFixed(2)} م² من ${product.title}`,
             color: "orange",
           });
           return;
@@ -253,12 +289,12 @@ function InvoiceFormInner({
         setCart((prev) =>
           prev.map((c) =>
             c.item_id === product.id && c.item_type === invoiceType
-              ? { ...c, quantity: c.quantity + 1 }
+              ? { ...c, quantity: nextQty }
               : c,
           ),
         );
       } else {
-        if (product.quantity <= 0) {
+        if (stockM2 <= 0) {
           notifications.show({
             title: "نفذ المخزون",
             message: `${product.title} غير متوفر`,
@@ -268,13 +304,25 @@ function InvoiceFormInner({
         }
 
         let details = "";
-        if (isCeramic) {
-          const ceramic = product as CeramicItem;
-          details = `${ceramic.bag} | ${ceramic.width}×${ceramic.height}cm`;
+        let tabliyaM2: number | undefined;
+        let sandouqM2: number | undefined;
+        let width: number | undefined;
+        let height: number | undefined;
+
+        if (isCeramic && ceramic) {
+          width = Number(ceramic.width) || 0;
+          height = Number(ceramic.height) || 0;
+          tabliyaM2 = Number(ceramic.bag_quantity) || 0;
+          sandouqM2 = Number(ceramic.sandouq_m2) || 0;
+          details = formatCeramicDimensions(width, height);
         } else {
           const healthy = product as HealthyItem;
           details = healthy.color;
         }
+
+        const initialQty = isCeramic
+          ? Math.min(addStep, stockM2)
+          : 1;
 
         setCart((prev) => [
           ...prev,
@@ -284,11 +332,16 @@ function InvoiceFormInner({
             title: product.title,
             price: Number(product.price),
             main_price: Number(product.main_price),
-            quantity: 1,
-            maxQuantity: product.quantity,
+            quantity: Number(initialQty.toFixed(2)),
+            maxQuantity: stockM2,
             image_url: product.image_url,
             details,
             place: "",
+            tabliyaM2,
+            sandouqM2,
+            width,
+            height,
+            pieceAreaM2: isCeramic ? pieceAreaM2 : undefined,
           },
         ]);
       }
@@ -303,12 +356,20 @@ function InvoiceFormInner({
           prev
             .map((c) => {
               if (c.item_id === itemId && c.item_type === itemType) {
-                const newQty = c.quantity + delta;
+                const step =
+                  c.item_type === "ceramic"
+                    ? c.pieceAreaM2 || 0.01
+                    : 1;
+                const signedDelta = delta > 0 ? step : -step;
+                const newQty = Number((c.quantity + signedDelta).toFixed(2));
                 if (newQty <= 0) return null;
-                if (newQty > c.maxQuantity) {
+                if (newQty > c.maxQuantity + 0.001) {
                   notifications.show({
                     title: "حد المخزون",
-                    message: `متوفر فقط ${c.maxQuantity}`,
+                    message:
+                      c.item_type === "ceramic"
+                        ? `متوفر فقط ${c.maxQuantity.toFixed(2)} م²`
+                        : `متوفر فقط ${c.maxQuantity}`,
                     color: "orange",
                   });
                   return c;
@@ -727,7 +788,10 @@ function InvoiceFormInner({
 
                         <Text size="xs" c="dimmed" lineClamp={1}>
                           {isCeramic
-                            ? `${ceramicProduct!.bag} | ${ceramicProduct!.width}×${ceramicProduct!.height}cm`
+                            ? formatCeramicDimensions(
+                                ceramicProduct!.width,
+                                ceramicProduct!.height,
+                              )
                             : `اللون: ${healthyProduct!.color}`}
                         </Text>
 
@@ -738,13 +802,15 @@ function InvoiceFormInner({
                             c={isCeramic ? "violet" : "teal"}
                           >
                             ${Number(product.price).toFixed(2)}
+                            {isCeramic ? "/م²" : ""}
                           </Text>
                           <Badge
                             variant="light"
                             size="sm"
                             color={product.quantity > 0 ? "green" : "red"}
                           >
-                            المخزون: {product.quantity}
+                            المخزون: {Number(product.quantity).toFixed(2)}
+                            {isCeramic ? " م²" : ""}
                           </Badge>
                         </Group>
 
@@ -756,7 +822,8 @@ function InvoiceFormInner({
                             fullWidth
                             color={isCeramic ? "violet" : "teal"}
                           >
-                            {inCart.quantity} في السلة
+                            {inCart.quantity.toFixed(2)}
+                            {isCeramic ? " م²" : ""} في السلة
                           </Badge>
                         )}
                       </Card>
@@ -855,8 +922,27 @@ function InvoiceFormInner({
                             />
                           )}
 
+                          {item.item_type === "ceramic" &&
+                            item.tabliyaM2 != null &&
+                            item.width != null &&
+                            item.height != null && (
+                              <Text size="xs" c="teal" mt={4} lineClamp={2}>
+                                التجهيز:{" "}
+                                {formatCeramicPreparation(
+                                  calculateCeramicPreparation(
+                                    item.quantity,
+                                    item.tabliyaM2,
+                                    item.sandouqM2 ?? 0,
+                                    item.width,
+                                    item.height,
+                                  ),
+                                )}
+                              </Text>
+                            )}
+
                           <Text size="xs" c="blue" fw={500}>
-                            ${Number(item.price).toFixed(2)} للقطعة
+                            ${Number(item.price).toFixed(2)}{" "}
+                            {item.item_type === "ceramic" ? "للمتر²" : "للقطعة"}
                           </Text>
                         </Box>
                         <Tooltip label="إزالة العنصر">
@@ -893,10 +979,12 @@ function InvoiceFormInner({
                                 Number(val) || 0,
                               )
                             }
-                            min={1}
+                            min={item.item_type === "ceramic" ? 0.01 : 1}
                             max={item.maxQuantity}
+                            step={item.item_type === "ceramic" ? item.pieceAreaM2 || 0.01 : 1}
+                            decimalScale={item.item_type === "ceramic" ? 2 : 0}
                             size="xs"
-                            w={60}
+                            w={item.item_type === "ceramic" ? 72 : 60}
                             hideControls
                             styles={{
                               input: { textAlign: "center", fontWeight: 600 },
@@ -1088,8 +1176,29 @@ function InvoiceFormInner({
                               />
                             )}
 
+                            {item.item_type === "ceramic" &&
+                              item.tabliyaM2 != null &&
+                              item.width != null &&
+                              item.height != null && (
+                                <Text size="xs" c="teal" mt={4} lineClamp={2}>
+                                  التجهيز:{" "}
+                                  {formatCeramicPreparation(
+                                    calculateCeramicPreparation(
+                                      item.quantity,
+                                      item.tabliyaM2,
+                                      item.sandouqM2 ?? 0,
+                                      item.width,
+                                      item.height,
+                                    ),
+                                  )}
+                                </Text>
+                              )}
+
                             <Text size="xs" c="blue" fw={500}>
-                              ${Number(item.price).toFixed(2)} للقطعة
+                              ${Number(item.price).toFixed(2)}{" "}
+                              {item.item_type === "ceramic"
+                                ? "للمتر²"
+                                : "للقطعة"}
                             </Text>
                           </Box>
                           <Tooltip label="إزالة العنصر">
@@ -1126,10 +1235,16 @@ function InvoiceFormInner({
                                   Number(val) || 0,
                                 )
                               }
-                              min={1}
+                              min={item.item_type === "ceramic" ? 0.01 : 1}
                               max={item.maxQuantity}
+                              step={
+                                item.item_type === "ceramic"
+                                  ? item.pieceAreaM2 || 0.01
+                                  : 1
+                              }
+                              decimalScale={item.item_type === "ceramic" ? 2 : 0}
                               size="xs"
-                              w={60}
+                              w={item.item_type === "ceramic" ? 72 : 60}
                               hideControls
                               styles={{
                                 input: {
@@ -1325,7 +1440,10 @@ function InvoiceFormInner({
                 </Text>
                 <Text size="sm" c="dimmed">
                   {"bag" in selectedProduct
-                    ? `${selectedProduct.bag} | ${selectedProduct.width}×${selectedProduct.height}cm`
+                    ? formatCeramicDimensions(
+                        selectedProduct.width,
+                        selectedProduct.height,
+                      )
                     : `اللون: ${selectedProduct.color}`}
                 </Text>
               </Box>
@@ -1335,7 +1453,8 @@ function InvoiceFormInner({
                 color={selectedProduct.quantity > 0 ? "green" : "red"}
                 style={{ whiteSpace: "nowrap" }}
               >
-                المخزون: {selectedProduct.quantity}
+                المخزون: {Number(selectedProduct.quantity).toFixed(2)}
+                {"bag" in selectedProduct ? " م²" : ""}
               </Badge>
             </Group>
 
@@ -1365,28 +1484,52 @@ function InvoiceFormInner({
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
-                    الصندوق
+                    مساحة الطبلية
                   </Text>
-                  <Text fw={600}>{selectedProduct.bag}</Text>
+                  <Text fw={600}>
+                    {Number(selectedProduct.bag_quantity).toFixed(2)} م²
+                  </Text>
                 </Paper>
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
-                    كمية الصندوق
+                    مساحة الصندوق
                   </Text>
-                  <Text fw={600}>{selectedProduct.bag_quantity}</Text>
+                  <Text fw={600}>
+                    {Number(selectedProduct.sandouq_m2 ?? 0).toFixed(2)} م²
+                  </Text>
                 </Paper>
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
                     العرض
                   </Text>
-                  <Text fw={600}>{selectedProduct.width} cm</Text>
+                  <Text fw={600}>{selectedProduct.width} سم</Text>
                 </Paper>
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
                     الارتفاع
                   </Text>
-                  <Text fw={600}>{selectedProduct.height} cm</Text>
+                  <Text fw={600}>{selectedProduct.height} سم</Text>
                 </Paper>
+                <Paper withBorder p="sm" radius="md">
+                  <Text size="xs" c="dimmed">
+                    مساحة القطعة
+                  </Text>
+                  <Text fw={600}>
+                    {getPieceAreaM2(
+                      selectedProduct.width,
+                      selectedProduct.height,
+                    ).toFixed(2)}{" "}
+                    م²
+                  </Text>
+                </Paper>
+                {selectedProduct.bag ? (
+                  <Paper withBorder p="sm" radius="md">
+                    <Text size="xs" c="dimmed">
+                      ملاحظة الطبلية
+                    </Text>
+                    <Text fw={600}>{selectedProduct.bag}</Text>
+                  </Paper>
+                ) : null}
               </SimpleGrid>
             )}
 

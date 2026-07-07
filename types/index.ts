@@ -135,6 +135,7 @@ export interface CeramicItem {
   quantity: number;
   bag: string;
   bag_quantity: number;
+  sandouq_m2: number;
   width: number;
   height: number;
   price: number;
@@ -150,8 +151,9 @@ export interface CeramicItem {
 export interface CreateCeramicItemDto {
   title: string;
   quantity: number;
-  bag: string;
+  bag?: string;
   bag_quantity: number;
+  sandouq_m2: number;
   width: number;
   height: number;
   price: number;

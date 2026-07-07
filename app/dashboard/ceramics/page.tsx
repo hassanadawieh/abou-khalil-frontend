@@ -25,6 +25,10 @@ import { IconPlus, IconEdit, IconTrash, IconSearch } from "@tabler/icons-react";
 import api from "@/lib/api";
 import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
+import {
+  formatCeramicDimensions,
+  getPieceAreaM2,
+} from "@/lib/ceramic-m2";
 
 function getApiErrorMessage(error: unknown, fallback: string): string {
   const err = error as { response?: { data?: { message?: unknown } } };
@@ -39,6 +43,7 @@ type CeramicFormState = {
   quantity: number | string;
   bag: string;
   bag_quantity: number | string;
+  sandouq_m2: number | string;
   width: number | string;
   height: number | string;
   price: number | string;
@@ -58,6 +63,7 @@ function toCeramicPayload(form: CeramicFormState): CreateCeramicItemDto {
     quantity: toDecimal(form.quantity),
     bag: form.bag.trim(),
     bag_quantity: toDecimal(form.bag_quantity),
+    sandouq_m2: toDecimal(form.sandouq_m2),
     width: toDecimal(form.width),
     height: toDecimal(form.height),
     price: toDecimal(form.price),
@@ -76,6 +82,7 @@ const emptyForm: CeramicFormState = {
   quantity: "",
   bag: "",
   bag_quantity: "",
+  sandouq_m2: "",
   width: "",
   height: "",
   price: "",
@@ -188,8 +195,9 @@ export default function CeramicsPage() {
     setForm({
       title: item.title,
       quantity: Number(item.quantity),
-      bag: item.bag,
+      bag: item.bag || "",
       bag_quantity: Number(item.bag_quantity),
+      sandouq_m2: Number(item.sandouq_m2 ?? 0),
       width: Number(item.width),
       height: Number(item.height),
       price: Number(item.price),
@@ -208,10 +216,26 @@ export default function CeramicsPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const payload = toCeramicPayload(form);
-    if (!payload.title || !payload.bag) {
+    if (!payload.title) {
       notifications.show({
         title: "تحقق",
-        message: "يرجى ملء جميع الحقول المطلوبة",
+        message: "يرجى إدخال عنوان المنتج",
+        color: "orange",
+      });
+      return;
+    }
+    if (payload.bag_quantity <= 0) {
+      notifications.show({
+        title: "تحقق",
+        message: "يرجى إدخال مساحة الطبلية (م²)",
+        color: "orange",
+      });
+      return;
+    }
+    if (payload.width <= 0 || payload.height <= 0) {
+      notifications.show({
+        title: "تحقق",
+        message: "يرجى إدخال العرض والارتفاع لحساب مساحة القطعة",
         color: "orange",
       });
       return;
@@ -231,9 +255,15 @@ export default function CeramicsPage() {
   const filtered = items.filter((item) => {
     const q = search.toLowerCase();
     return (
-      item.title.toLowerCase().includes(q) || item.bag.toLowerCase().includes(q)
+      item.title.toLowerCase().includes(q) ||
+      (item.bag || "").toLowerCase().includes(q)
     );
   });
+
+  const piecePreview = getPieceAreaM2(
+    Number(form.width) || 0,
+    Number(form.height) || 0,
+  );
 
   return (
     <Box>
@@ -261,13 +291,13 @@ export default function CeramicsPage() {
                 <Table.Tr>
                   <Table.Th>#</Table.Th>
                   <Table.Th>العنوان</Table.Th>
-                  <Table.Th>الكمية</Table.Th>
-                  <Table.Th>الصندوق</Table.Th>
-                  <Table.Th>كمية الصندوق</Table.Th>
-                  <Table.Th>العرض</Table.Th>
-                  <Table.Th>الارتفاع</Table.Th>
-                  <Table.Th>السعر</Table.Th>
-                  <Table.Th>سعر التكلفة</Table.Th>
+                  <Table.Th>المخزون (م²)</Table.Th>
+                  <Table.Th>الطبلية (م²)</Table.Th>
+                  <Table.Th>الصندوق (م²)</Table.Th>
+                  <Table.Th>المقاس</Table.Th>
+                  <Table.Th>مساحة القطعة</Table.Th>
+                  <Table.Th>السعر/م²</Table.Th>
+                  <Table.Th>سعر التكلفة/م²</Table.Th>
                   <Table.Th>الإجراءات</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -287,11 +317,17 @@ export default function CeramicsPage() {
                     <Table.Tr key={item.id}>
                       <Table.Td>{idx + 1}</Table.Td>
                       <Table.Td fw={500}>{item.title}</Table.Td>
-                      <Table.Td>{item.quantity}</Table.Td>
-                      <Table.Td>{item.bag}</Table.Td>
-                      <Table.Td>{item.bag_quantity}</Table.Td>
-                      <Table.Td>{item.width} سم</Table.Td>
-                      <Table.Td>{item.height} سم</Table.Td>
+                      <Table.Td>{Number(item.quantity).toFixed(2)}</Table.Td>
+                      <Table.Td>{Number(item.bag_quantity).toFixed(2)}</Table.Td>
+                      <Table.Td>
+                        {Number(item.sandouq_m2 ?? 0).toFixed(2)}
+                      </Table.Td>
+                      <Table.Td>
+                        {item.width}×{item.height} سم
+                      </Table.Td>
+                      <Table.Td>
+                        {getPieceAreaM2(item.width, item.height).toFixed(2)} م²
+                      </Table.Td>
                       <Table.Td>{Number(item.price).toFixed(2)}</Table.Td>
                       <Table.Td>{Number(item.main_price).toFixed(2)}</Table.Td>
                       <Table.Td>
@@ -321,7 +357,6 @@ export default function CeramicsPage() {
         </Box>
       </Paper>
 
-      {/* Create/Edit Modal */}
       <Modal
         opened={formOpened}
         onClose={handleCloseForm}
@@ -333,40 +368,49 @@ export default function CeramicsPage() {
           <Stack gap="sm">
             <TextInput
               label="العنوان"
-              placeholder="طبق سيراميك أبيض"
+              placeholder="بلاط سيراميك أبيض"
               required
               value={form.title}
               onChange={(e) =>
                 setForm({ ...form, title: e.currentTarget.value })
               }
             />
+
             <Group grow>
               <NumberInput
-                label="الكمية"
+                label="المخزون (م²)"
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
                 value={form.quantity}
                 onChange={(val) => setForm({ ...form, quantity: val })}
               />
-              <TextInput
-                label="الصندوق"
-                placeholder="كبير"
-                required
-                value={form.bag}
-                onChange={(e) =>
-                  setForm({ ...form, bag: e.currentTarget.value })
-                }
-              />
               <NumberInput
-                label="كمية الصندوق"
+                label="مساحة الطبلية (م²)"
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
+                required
                 value={form.bag_quantity}
                 onChange={(val) => setForm({ ...form, bag_quantity: val })}
               />
+              <NumberInput
+                label="مساحة الصندوق (م²)"
+                placeholder="0.00"
+                min={0}
+                decimalScale={2}
+                value={form.sandouq_m2}
+                onChange={(val) => setForm({ ...form, sandouq_m2: val })}
+              />
             </Group>
+
+            <TextInput
+              label="ملاحظة الطبلية (اختياري)"
+              placeholder="مثال: طبلية كبيرة"
+              value={form.bag}
+              onChange={(e) => setForm({ ...form, bag: e.currentTarget.value })}
+            />
+
             <Group grow>
               <NumberInput
                 label="العرض (سم)"
@@ -385,9 +429,20 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, height: val })}
               />
             </Group>
+
+            {piecePreview > 0 && (
+              <Text size="sm" c="dimmed">
+                مساحة القطعة الواحدة: {piecePreview.toFixed(2)} م² —{" "}
+                {formatCeramicDimensions(
+                  Number(form.width) || 0,
+                  Number(form.height) || 0,
+                )}
+              </Text>
+            )}
+
             <Group grow>
               <NumberInput
-                label="سعر البيع"
+                label="سعر البيع (للمتر²)"
                 placeholder="0.00"
                 decimalScale={2}
                 min={0}
@@ -395,7 +450,7 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, price: val })}
               />
               <NumberInput
-                label="سعر التكلفة"
+                label="سعر التكلفة (للمتر²)"
                 placeholder="0.00"
                 decimalScale={2}
                 min={0}
@@ -403,6 +458,7 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, main_price: val })}
               />
             </Group>
+
             <Select
               label="نوع المنتج"
               placeholder="اختر نوع المنتج"
@@ -416,6 +472,7 @@ export default function CeramicsPage() {
               }
               clearable
             />
+
             <Group justify="flex-end" mt="md">
               <Button variant="default" onClick={handleCloseForm}>
                 إلغاء
@@ -431,7 +488,6 @@ export default function CeramicsPage() {
         </form>
       </Modal>
 
-      {/* Delete Confirmation */}
       <ConfirmDeleteModal
         opened={deleteOpened}
         onClose={() => {
