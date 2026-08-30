@@ -48,9 +48,13 @@ import {
 import api from "@/lib/api";
 import {
   calculateCeramicPreparation,
+  cartItemKey,
   formatCeramicDimensions,
   formatCeramicPreparation,
   getPieceAreaM2,
+  roundUpToSandouqM2,
+  sandouqCountFromM2,
+  getEffectiveSandouqM2,
 } from "@/lib/ceramic-m2";
 import type {
   CeramicItem,
@@ -79,6 +83,51 @@ interface CartItem {
   width?: number;
   height?: number;
   pieceAreaM2?: number;
+}
+
+function getItemSandouqStep(item: CartItem): number {
+  if (item.item_type !== "ceramic") return 1;
+  return (
+    getEffectiveSandouqM2(
+      item.width ?? 0,
+      item.height ?? 0,
+      item.sandouqM2,
+    ) || 0.01
+  );
+}
+
+function getEffectiveCartQty(
+  item: CartItem,
+  qtyDrafts: Record<string, string>,
+): number {
+  const key = cartItemKey(item.item_type, item.item_id);
+
+  if (Object.prototype.hasOwnProperty.call(qtyDrafts, key)) {
+    const raw = qtyDrafts[key].trim();
+    if (raw === "") return item.quantity;
+    const requested = Number(raw);
+    if (!Number.isFinite(requested) || requested <= 0) return 0;
+    if (item.item_type === "ceramic") {
+      return roundUpToSandouqM2(requested, getItemSandouqStep(item));
+    }
+    return requested;
+  }
+
+  return item.quantity;
+}
+
+function isCartItemOverStock(
+  item: CartItem,
+  qtyDrafts: Record<string, string>,
+): boolean {
+  return getEffectiveCartQty(item, qtyDrafts) > item.maxQuantity + 0.001;
+}
+
+function getOverStockMessage(item: CartItem): string {
+  if (item.item_type === "ceramic") {
+    return `الكمية أكبر من المخزون — المتوفر ${item.maxQuantity.toFixed(2)} م² فقط`;
+  }
+  return `الكمية أكبر من المخزون — المتوفر ${item.maxQuantity} فقط`;
 }
 
 // ====== Build initial cart from existing invoice ======
@@ -200,6 +249,7 @@ function InvoiceFormInner({
   );
   const [cart, setCart] = useState<CartItem[]>(initialValues.cart);
   const [productSearch, setProductSearch] = useState("");
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
 
   // ====== Product Details Modal ======
   const [
@@ -271,13 +321,17 @@ function InvoiceFormInner({
 
       const stockM2 = Number(product.quantity) || 0;
       const ceramic = isCeramic ? (product as CeramicItem) : null;
-      const pieceAreaM2 = ceramic
-        ? getPieceAreaM2(ceramic.width, ceramic.height)
-        : 1;
-      const addStep = isCeramic ? pieceAreaM2 || 0.01 : 1;
+      const sandouqStep =
+        isCeramic && ceramic
+          ? getEffectiveSandouqM2(
+              Number(ceramic.width) || 0,
+              Number(ceramic.height) || 0,
+              Number(ceramic.sandouq_m2) || 0,
+            ) || 0.01
+          : 1;
 
       if (existing) {
-        const nextQty = Number((existing.quantity + addStep).toFixed(2));
+        const nextQty = Number((existing.quantity + sandouqStep).toFixed(2));
         if (nextQty > existing.maxQuantity + 0.001) {
           notifications.show({
             title: "نفذ المخزون",
@@ -321,7 +375,7 @@ function InvoiceFormInner({
         }
 
         const initialQty = isCeramic
-          ? Math.min(addStep, stockM2)
+          ? Math.min(sandouqStep, stockM2)
           : 1;
 
         setCart((prev) => [
@@ -341,7 +395,9 @@ function InvoiceFormInner({
             sandouqM2,
             width,
             height,
-            pieceAreaM2: isCeramic ? pieceAreaM2 : undefined,
+            pieceAreaM2: isCeramic
+              ? getPieceAreaM2(ceramic!.width, ceramic!.height)
+              : undefined,
           },
         ]);
       }
@@ -357,9 +413,7 @@ function InvoiceFormInner({
             .map((c) => {
               if (c.item_id === itemId && c.item_type === itemType) {
                 const step =
-                  c.item_type === "ceramic"
-                    ? c.pieceAreaM2 || 0.01
-                    : 1;
+                  c.item_type === "ceramic" ? getItemSandouqStep(c) : 1;
                 const signedDelta = delta > 0 ? step : -step;
                 const newQty = Number((c.quantity + signedDelta).toFixed(2));
                 if (newQty <= 0) return null;
@@ -386,7 +440,7 @@ function InvoiceFormInner({
 
   const setCartQty = useCallback(
     (itemId: number, itemType: InvoiceType, qty: number) => {
-      if (qty <= 0) {
+      if (itemType !== "ceramic" && qty <= 0) {
         setCart((prev) =>
           prev.filter(
             (c) => !(c.item_id === itemId && c.item_type === itemType),
@@ -397,8 +451,7 @@ function InvoiceFormInner({
       setCart((prev) =>
         prev.map((c) => {
           if (c.item_id === itemId && c.item_type === itemType) {
-            const newQty = Math.min(qty, c.maxQuantity);
-            return { ...c, quantity: newQty };
+            return { ...c, quantity: qty };
           }
           return c;
         }),
@@ -407,8 +460,42 @@ function InvoiceFormInner({
     [],
   );
 
+  const getCartQtyValue = useCallback(
+    (item: CartItem): string | number => {
+      const key = cartItemKey(item.item_type, item.item_id);
+      if (Object.prototype.hasOwnProperty.call(qtyDrafts, key)) {
+        return qtyDrafts[key];
+      }
+      return item.quantity;
+    },
+    [qtyDrafts],
+  );
+
+  const handleCartQtyChange = useCallback(
+    (item: CartItem, val: string | number) => {
+      const key = cartItemKey(item.item_type, item.item_id);
+      if (item.item_type === "ceramic") {
+        if (val === "" || val === undefined || val === null) {
+          setQtyDrafts((prev) => ({ ...prev, [key]: "" }));
+          return;
+        }
+        setQtyDrafts((prev) => ({ ...prev, [key]: String(val) }));
+        return;
+      }
+      setCartQty(item.item_id, item.item_type, Number(val) || 0);
+    },
+    [setCartQty],
+  );
+
   const removeFromCart = useCallback(
     (itemId: number, itemType: InvoiceType) => {
+      const key = cartItemKey(itemType, itemId);
+      setQtyDrafts((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       setCart((prev) =>
         prev.filter((c) => !(c.item_id === itemId && c.item_type === itemType)),
       );
@@ -416,15 +503,107 @@ function InvoiceFormInner({
     [],
   );
 
+  const commitCeramicCartQty = useCallback(
+    (item: CartItem) => {
+      const key = cartItemKey(item.item_type, item.item_id);
+      if (item.item_type !== "ceramic") return;
+      if (!Object.prototype.hasOwnProperty.call(qtyDrafts, key)) return;
+
+      const raw = qtyDrafts[key];
+      setQtyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+
+      if (raw.trim() === "") {
+        removeFromCart(item.item_id, item.item_type);
+        return;
+      }
+
+      const requested = Number(raw);
+      if (!Number.isFinite(requested) || requested <= 0) {
+        removeFromCart(item.item_id, item.item_type);
+        return;
+      }
+
+      const sandouqStep = getItemSandouqStep(item);
+      const finalQty = roundUpToSandouqM2(requested, sandouqStep);
+
+      setCart((prev) =>
+        prev.map((c) =>
+          c.item_id === item.item_id && c.item_type === item.item_type
+            ? { ...c, quantity: finalQty }
+            : c,
+        ),
+      );
+
+      if (finalQty > item.maxQuantity + 0.001) {
+        notifications.show({
+          title: "الكمية غير متوفرة",
+          message: getOverStockMessage(item),
+          color: "red",
+        });
+      } else if (
+        sandouqStep > 0 &&
+        Math.abs(finalQty - requested) > 0.001
+      ) {
+        notifications.show({
+          title: "تقريب للصندوق",
+          message: `تم تعديل ${requested.toFixed(2)} م² إلى ${finalQty.toFixed(2)} م² (${sandouqCountFromM2(finalQty, sandouqStep)} صندوق)`,
+          color: "blue",
+        });
+      }
+    },
+    [qtyDrafts, removeFromCart],
+  );
+
+  const resolveCartForSubmit = useCallback((): CartItem[] => {
+    return cart
+      .map((item) => {
+        if (item.item_type !== "ceramic") return item;
+
+        const key = cartItemKey(item.item_type, item.item_id);
+        if (!Object.prototype.hasOwnProperty.call(qtyDrafts, key)) {
+          return item;
+        }
+
+        const raw = qtyDrafts[key].trim();
+        if (!raw) return null;
+
+        const requested = Number(raw);
+        if (!Number.isFinite(requested) || requested <= 0) return null;
+
+        const sandouqStep = getItemSandouqStep(item);
+        const finalQty = roundUpToSandouqM2(requested, sandouqStep);
+        if (finalQty <= 0) return null;
+
+        return { ...item, quantity: finalQty };
+      })
+      .filter(Boolean) as CartItem[];
+  }, [cart, qtyDrafts]);
+
   // ====== Totals ======
   const subtotal = useMemo(
-    () => cart.reduce((sum, c) => sum + c.price * c.quantity, 0),
-    [cart],
+    () =>
+      cart.reduce(
+        (sum, c) => sum + c.price * getEffectiveCartQty(c, qtyDrafts),
+        0,
+      ),
+    [cart, qtyDrafts],
   );
   const totalAmount = useMemo(
     () => Math.max(subtotal - discount + delivery_price, 0),
     [subtotal, discount, delivery_price],
   );
+
+  const hasOverStock = useMemo(
+    () => cart.some((item) => isCartItemOverStock(item, qtyDrafts)),
+    [cart, qtyDrafts],
+  );
+
+  const canSubmitInvoice =
+    cart.length > 0 && !!customerId && !hasOverStock;
 
   // ====== Submit ======
   const createCustomerMutation = useMutation({
@@ -533,7 +712,18 @@ function InvoiceFormInner({
       });
       return;
     }
-    if (cart.length === 0) {
+
+    if (hasOverStock) {
+      notifications.show({
+        title: "الكمية غير متوفرة",
+        message: "يوجد منتجات في السلة بكمية أكبر من المخزون المتاح",
+        color: "red",
+      });
+      return;
+    }
+
+    const submitCart = resolveCartForSubmit();
+    if (submitCart.length === 0) {
       notifications.show({
         title: "مطلوب",
         message: "يرجى إضافة عنصر واحد على الأقل",
@@ -542,13 +732,18 @@ function InvoiceFormInner({
       return;
     }
 
+    const submitSubtotal = submitCart.reduce(
+      (sum, c) => sum + c.price * c.quantity,
+      0,
+    );
+
     const payload = {
-      amount: subtotal,
+      amount: submitSubtotal,
       discount,
       delivery_price,
       type: invoiceType,
       customer_id: Number(customerId),
-      items: cart.map((c) => ({
+      items: submitCart.map((c) => ({
         item_type: c.item_type,
         item_id: c.item_id,
         quantity: c.quantity,
@@ -557,6 +752,8 @@ function InvoiceFormInner({
           : {}),
       })),
     };
+
+    setQtyDrafts({});
 
     if (mode === "create") {
       createMutation.mutate(payload);
@@ -571,6 +768,7 @@ function InvoiceFormInner({
     const newType = value as InvoiceType;
     if (mode === "create" && cart.length > 0 && newType !== invoiceType) {
       setCart([]);
+      setQtyDrafts({});
     }
     setInvoiceType(newType);
     setProductSearch("");
@@ -886,12 +1084,24 @@ function InvoiceFormInner({
                 </Stack>
               ) : (
                 <Stack gap="xs">
-                  {cart.map((item) => (
+                  {cart.map((item) => {
+                    const overStock = isCartItemOverStock(item, qtyDrafts);
+                    const effectiveQty = getEffectiveCartQty(item, qtyDrafts);
+
+                    return (
                     <Card
                       key={`${item.item_type}-${item.item_id}`}
                       padding="xs"
                       radius="sm"
                       withBorder
+                      style={{
+                        borderColor: overStock
+                          ? "var(--mantine-color-red-6)"
+                          : undefined,
+                        backgroundColor: overStock
+                          ? "var(--mantine-color-red-0)"
+                          : undefined,
+                      }}
                     >
                       <Group justify="space-between" wrap="nowrap">
                         <Box style={{ flex: 1, minWidth: 0 }}>
@@ -923,22 +1133,24 @@ function InvoiceFormInner({
                           )}
 
                           {item.item_type === "ceramic" &&
-                            item.tabliyaM2 != null &&
-                            item.width != null &&
-                            item.height != null && (
+                            getItemSandouqStep(item) > 0 && (
                               <Text size="xs" c="teal" mt={4} lineClamp={2}>
                                 التجهيز:{" "}
                                 {formatCeramicPreparation(
                                   calculateCeramicPreparation(
-                                    item.quantity,
-                                    item.tabliyaM2,
-                                    item.sandouqM2 ?? 0,
-                                    item.width,
-                                    item.height,
+                                    effectiveQty,
+                                    item.tabliyaM2 ?? 0,
+                                    getItemSandouqStep(item),
                                   ),
                                 )}
                               </Text>
                             )}
+
+                          {overStock && (
+                            <Text size="xs" c="red" fw={600} mt={4}>
+                              {getOverStockMessage(item)}
+                            </Text>
+                          )}
 
                           <Text size="xs" c="blue" fw={500}>
                             ${Number(item.price).toFixed(2)}{" "}
@@ -971,23 +1183,29 @@ function InvoiceFormInner({
                             <IconMinus size={12} />
                           </ActionIcon>
                           <NumberInput
-                            value={item.quantity}
+                            value={getCartQtyValue(item)}
                             onChange={(val) =>
-                              setCartQty(
-                                item.item_id,
-                                item.item_type,
-                                Number(val) || 0,
-                              )
+                              handleCartQtyChange(item, val ?? "")
                             }
-                            min={item.item_type === "ceramic" ? 0.01 : 1}
-                            max={item.maxQuantity}
-                            step={item.item_type === "ceramic" ? item.pieceAreaM2 || 0.01 : 1}
+                            onBlur={() => commitCeramicCartQty(item)}
+                            min={item.item_type === "ceramic" ? 0 : 1}
+                            step={
+                              item.item_type === "ceramic"
+                                ? getItemSandouqStep(item)
+                                : 1
+                            }
                             decimalScale={item.item_type === "ceramic" ? 2 : 0}
                             size="xs"
                             w={item.item_type === "ceramic" ? 72 : 60}
                             hideControls
                             styles={{
-                              input: { textAlign: "center", fontWeight: 600 },
+                              input: {
+                                textAlign: "center",
+                                fontWeight: 600,
+                                color: overStock
+                                  ? "var(--mantine-color-red-7)"
+                                  : undefined,
+                              },
                             }}
                           />
                           <ActionIcon
@@ -1000,12 +1218,13 @@ function InvoiceFormInner({
                             <IconPlus size={12} />
                           </ActionIcon>
                         </Group>
-                        <Text fw={700} size="sm">
-                          ${(item.price * item.quantity).toFixed(2)}
+                        <Text fw={700} size="sm" c={overStock ? "red" : undefined}>
+                          ${(item.price * effectiveQty).toFixed(2)}
                         </Text>
                       </Group>
                     </Card>
-                  ))}
+                    );
+                  })}
                 </Stack>
               )}
             </ScrollArea>
@@ -1085,13 +1304,19 @@ function InvoiceFormInner({
                   </Paper>
                 )}
 
+                {hasOverStock && (
+                  <Text size="sm" c="red" fw={600} ta="center">
+                    لا يمكن إنشاء الفاتورة — يوجد منتجات بكمية أكبر من المخزون
+                  </Text>
+                )}
+
                 <Button
                   fullWidth
                   size="md"
                   leftSection={<IconReceipt size={18} />}
                   onClick={handleSubmit}
                   loading={isSubmitting}
-                  disabled={cart.length === 0 || !customerId}
+                  disabled={!canSubmitInvoice}
                   color={invoiceType === "ceramic" ? "violet" : "teal"}
                   mt="xs"
                 >
@@ -1140,12 +1365,24 @@ function InvoiceFormInner({
                   </Stack>
                 ) : (
                   <Stack gap="xs">
-                    {cart.map((item) => (
+                    {cart.map((item) => {
+                      const overStock = isCartItemOverStock(item, qtyDrafts);
+                      const effectiveQty = getEffectiveCartQty(item, qtyDrafts);
+
+                      return (
                       <Card
                         key={`${item.item_type}-${item.item_id}`}
                         padding="xs"
                         radius="sm"
                         withBorder
+                        style={{
+                          borderColor: overStock
+                            ? "var(--mantine-color-red-6)"
+                            : undefined,
+                          backgroundColor: overStock
+                            ? "var(--mantine-color-red-0)"
+                            : undefined,
+                        }}
                       >
                         <Group justify="space-between" wrap="nowrap">
                           <Box style={{ flex: 1, minWidth: 0 }}>
@@ -1177,22 +1414,24 @@ function InvoiceFormInner({
                             )}
 
                             {item.item_type === "ceramic" &&
-                              item.tabliyaM2 != null &&
-                              item.width != null &&
-                              item.height != null && (
+                              getItemSandouqStep(item) > 0 && (
                                 <Text size="xs" c="teal" mt={4} lineClamp={2}>
                                   التجهيز:{" "}
                                   {formatCeramicPreparation(
                                     calculateCeramicPreparation(
-                                      item.quantity,
-                                      item.tabliyaM2,
-                                      item.sandouqM2 ?? 0,
-                                      item.width,
-                                      item.height,
+                                      effectiveQty,
+                                      item.tabliyaM2 ?? 0,
+                                      getItemSandouqStep(item),
                                     ),
                                   )}
                                 </Text>
                               )}
+
+                            {overStock && (
+                              <Text size="xs" c="red" fw={600} mt={4}>
+                                {getOverStockMessage(item)}
+                              </Text>
+                            )}
 
                             <Text size="xs" c="blue" fw={500}>
                               ${Number(item.price).toFixed(2)}{" "}
@@ -1227,19 +1466,15 @@ function InvoiceFormInner({
                               <IconMinus size={12} />
                             </ActionIcon>
                             <NumberInput
-                              value={item.quantity}
+                              value={getCartQtyValue(item)}
                               onChange={(val) =>
-                                setCartQty(
-                                  item.item_id,
-                                  item.item_type,
-                                  Number(val) || 0,
-                                )
+                                handleCartQtyChange(item, val ?? "")
                               }
-                              min={item.item_type === "ceramic" ? 0.01 : 1}
-                              max={item.maxQuantity}
+                              onBlur={() => commitCeramicCartQty(item)}
+                              min={item.item_type === "ceramic" ? 0 : 1}
                               step={
                                 item.item_type === "ceramic"
-                                  ? item.pieceAreaM2 || 0.01
+                                  ? getItemSandouqStep(item)
                                   : 1
                               }
                               decimalScale={item.item_type === "ceramic" ? 2 : 0}
@@ -1250,6 +1485,9 @@ function InvoiceFormInner({
                                 input: {
                                   textAlign: "center",
                                   fontWeight: 600,
+                                  color: overStock
+                                    ? "var(--mantine-color-red-7)"
+                                    : undefined,
                                 },
                               }}
                             />
@@ -1263,12 +1501,13 @@ function InvoiceFormInner({
                               <IconPlus size={12} />
                             </ActionIcon>
                           </Group>
-                          <Text fw={700} size="sm">
-                            ${(item.price * item.quantity).toFixed(2)}
+                          <Text fw={700} size="sm" c={overStock ? "red" : undefined}>
+                            ${(item.price * effectiveQty).toFixed(2)}
                           </Text>
                         </Group>
                       </Card>
-                    ))}
+                      );
+                    })}
                   </Stack>
                 )}
               </ScrollArea>
@@ -1348,13 +1587,19 @@ function InvoiceFormInner({
                     </Paper>
                   )}
 
+                  {hasOverStock && (
+                    <Text size="sm" c="red" fw={600} ta="center">
+                      لا يمكن إنشاء الفاتورة — يوجد منتجات بكمية أكبر من المخزون
+                    </Text>
+                  )}
+
                   <Button
                     fullWidth
                     size="md"
                     leftSection={<IconReceipt size={18} />}
                     onClick={handleSubmit}
                     loading={isSubmitting}
-                    disabled={cart.length === 0 || !customerId}
+                    disabled={!canSubmitInvoice}
                     color={invoiceType === "ceramic" ? "violet" : "teal"}
                     mt="xs"
                   >
@@ -1393,7 +1638,7 @@ function InvoiceFormInner({
                     leftSection={<IconReceipt size={18} />}
                     onClick={handleSubmit}
                     loading={isSubmitting}
-                    disabled={cart.length === 0 || !customerId}
+                  disabled={!canSubmitInvoice}
                     color={invoiceType === "ceramic" ? "violet" : "teal"}
                   >
                     {mode === "create" ? "إنشاء" : "تحديث"}
@@ -1509,18 +1754,6 @@ function InvoiceFormInner({
                     الارتفاع
                   </Text>
                   <Text fw={600}>{selectedProduct.height} سم</Text>
-                </Paper>
-                <Paper withBorder p="sm" radius="md">
-                  <Text size="xs" c="dimmed">
-                    مساحة القطعة
-                  </Text>
-                  <Text fw={600}>
-                    {getPieceAreaM2(
-                      selectedProduct.width,
-                      selectedProduct.height,
-                    ).toFixed(2)}{" "}
-                    م²
-                  </Text>
                 </Paper>
                 {selectedProduct.bag ? (
                   <Paper withBorder p="sm" radius="md">

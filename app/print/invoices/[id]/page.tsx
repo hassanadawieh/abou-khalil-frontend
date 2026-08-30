@@ -21,8 +21,8 @@ import { IconArrowLeft, IconPrinter } from "@tabler/icons-react";
 import api from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import {
-  calculateCeramicPreparation,
-  formatCeramicPreparation,
+  getEffectiveSandouqM2,
+  sandouqCountFromM2,
 } from "@/lib/ceramic-m2";
 import type { Invoice, InvoiceType } from "@/types";
 import styles from "./page.module.css";
@@ -111,28 +111,36 @@ export default function StandalonePrintInvoicePage({
       const unitPrice = resolveUnitPrice(raw);
       const isCeramic = itemType === "ceramic";
 
-      let preparation = "";
+      let sandouqCapacityM2: number | null = null;
+      let sandouqCount: number | null = null;
+
       if (isCeramic) {
-        preparation = formatCeramicPreparation(
-          calculateCeramicPreparation(
-            quantity,
-            Number(raw.bag_quantity) || 0,
-            Number(raw.sandouq_m2) || 0,
-            Number(raw.width) || 0,
-            Number(raw.height) || 0,
-          ),
+        sandouqCapacityM2 = getEffectiveSandouqM2(
+          Number(raw.width) || 0,
+          Number(raw.height) || 0,
+          Number(raw.sandouq_m2) || 0,
         );
+        if (sandouqCapacityM2 > 0) {
+          sandouqCount = sandouqCountFromM2(quantity, sandouqCapacityM2);
+        }
       }
 
       return {
         item_type: itemType,
         title: safeText(raw.title) || "-",
         quantity,
-        quantityLabel: isCeramic ? `${quantity.toFixed(2)} م²` : String(quantity),
+        squareMetersLabel: isCeramic
+          ? quantity.toFixed(2)
+          : String(quantity),
         place: safeText(raw.place) || "",
+        sandouqCapacityLabel:
+          sandouqCapacityM2 != null && sandouqCapacityM2 > 0
+            ? sandouqCapacityM2.toFixed(2)
+            : "-",
+        sandouqCountLabel:
+          sandouqCount != null && sandouqCount > 0 ? String(sandouqCount) : "-",
         unitPrice,
         lineTotal: unitPrice * quantity,
-        preparation,
         isCeramic,
       };
     });
@@ -299,19 +307,23 @@ export default function StandalonePrintInvoicePage({
               <table className={styles.printTable}>
                 <thead>
                   <tr>
-                    <th style={{ width: "42%" }}>المنتج</th>
-                    <th style={{ width: "10%" }}>المساحة</th>
-                    <th style={{ width: "23%" }}>المكان</th>
+                    <th style={{ width: "10%" }}>رقم المنتج</th>
+                    <th style={{ width: "10%" }}>متر مربع</th>
+                    <th style={{ width: "18%" }}>مكان المنتج</th>
+                    <th style={{ width: "12%" }}>سعة الصندوق m²</th>
+                    <th style={{ width: "10%" }}>عدد الصناديق</th>
                     <th style={{ width: "12%" }}>السعر/م²</th>
-                    <th style={{ width: "13%" }}>المجموع</th>
+                    <th style={{ width: "12%" }}>المجموع</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((it, idx) => (
                     <tr key={`${idx}-${it.title}`}>
                       <td>{it.title}</td>
-                      <td>{it.isCeramic ? it.quantityLabel : it.quantity}</td>
+                      <td>{it.squareMetersLabel}</td>
                       <td>{it.place || "-"}</td>
+                      <td>{it.sandouqCapacityLabel}</td>
+                      <td>{it.sandouqCountLabel}</td>
                       <td>${formatMoney(it.unitPrice)}</td>
                       <td>${formatMoney(it.lineTotal)}</td>
                     </tr>
@@ -322,19 +334,21 @@ export default function StandalonePrintInvoicePage({
               <table className={styles.printTable}>
                 <thead>
                   <tr>
-                    <th style={{ width: "30%" }}>المنتج</th>
-                    <th style={{ width: "12%" }}>المساحة</th>
-                    <th style={{ width: "38%" }}>التجهيز</th>
-                    <th style={{ width: "20%" }}>المكان</th>
+                    <th style={{ width: "14%" }}>رقم المنتج</th>
+                    <th style={{ width: "14%" }}>متر مربع</th>
+                    <th style={{ width: "22%" }}>مكان المنتج</th>
+                    <th style={{ width: "18%" }}>سعة الصندوق m²</th>
+                    <th style={{ width: "14%" }}>عدد الصناديق</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((it, idx) => (
                     <tr key={`${idx}-${it.title}`}>
                       <td>{it.title}</td>
-                      <td>{it.isCeramic ? it.quantityLabel : it.quantity}</td>
-                      <td>{it.preparation || "-"}</td>
+                      <td>{it.squareMetersLabel}</td>
                       <td>{it.place || "-"}</td>
+                      <td>{it.sandouqCapacityLabel}</td>
+                      <td>{it.sandouqCountLabel}</td>
                     </tr>
                   ))}
                 </tbody>

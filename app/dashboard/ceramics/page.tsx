@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Title,
@@ -18,10 +18,19 @@ import {
   Box,
   ScrollArea,
   Select,
+  Badge,
+  SimpleGrid,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconPlus, IconEdit, IconTrash, IconSearch } from "@tabler/icons-react";
+import {
+  IconPlus,
+  IconEdit,
+  IconTrash,
+  IconSearch,
+  IconFilter,
+  IconX,
+} from "@tabler/icons-react";
 import api from "@/lib/api";
 import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
@@ -58,14 +67,16 @@ function toDecimal(value: unknown): number {
 }
 
 function toCeramicPayload(form: CeramicFormState): CreateCeramicItemDto {
+  const width = toDecimal(form.width);
+  const height = toDecimal(form.height);
   const payload: CreateCeramicItemDto = {
     title: form.title.trim(),
     quantity: toDecimal(form.quantity),
     bag: form.bag.trim(),
     bag_quantity: toDecimal(form.bag_quantity),
     sandouq_m2: toDecimal(form.sandouq_m2),
-    width: toDecimal(form.width),
-    height: toDecimal(form.height),
+    width,
+    height,
     price: toDecimal(form.price),
     main_price: toDecimal(form.main_price),
   };
@@ -90,9 +101,25 @@ const emptyForm: CeramicFormState = {
   type_id: undefined,
 };
 
+function formatSizeLabel(width: number, height: number): string {
+  return `${Number(width).toFixed(2)} × ${Number(height).toFixed(2)} سم`;
+}
+
+function getProductTypeName(
+  typeId: number | undefined,
+  productTypes: ProductType[],
+): string {
+  if (!typeId) return "—";
+  return productTypes.find((pt) => pt.id === typeId)?.name ?? "—";
+}
+
 export default function CeramicsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [filterTypeId, setFilterTypeId] = useState<string | null>(null);
+  const [filterWidth, setFilterWidth] = useState<string | null>(null);
+  const [filterHeight, setFilterHeight] = useState<string | null>(null);
+  const [filterSize, setFilterSize] = useState<string | null>(null);
   const [formOpened, { open: openForm, close: closeForm }] =
     useDisclosure(false);
   const [deleteOpened, { open: openDelete, close: closeDelete }] =
@@ -235,7 +262,15 @@ export default function CeramicsPage() {
     if (payload.width <= 0 || payload.height <= 0) {
       notifications.show({
         title: "تحقق",
-        message: "يرجى إدخال العرض والارتفاع لحساب مساحة القطعة",
+        message: "يرجى إدخال العرض والارتفاع",
+        color: "orange",
+      });
+      return;
+    }
+    if (payload.sandouq_m2 <= 0) {
+      notifications.show({
+        title: "تحقق",
+        message: "يرجى إدخال مساحة الصندوق (م²)",
         color: "orange",
       });
       return;
@@ -252,13 +287,141 @@ export default function CeramicsPage() {
     openDelete();
   };
 
-  const filtered = items.filter((item) => {
-    const q = search.toLowerCase();
-    return (
-      item.title.toLowerCase().includes(q) ||
-      (item.bag || "").toLowerCase().includes(q)
-    );
-  });
+  const typeFilterOptions = useMemo(
+    () =>
+      productTypes.map((pt) => ({
+        value: String(pt.id),
+        label: pt.name,
+      })),
+    [productTypes],
+  );
+
+  const widthFilterOptions = useMemo(() => {
+    const widths = [
+      ...new Set(
+        items
+          .map((item) => Number(item.width))
+          .filter((value) => Number.isFinite(value) && value > 0),
+      ),
+    ].sort((a, b) => a - b);
+
+    return widths.map((width) => ({
+      value: String(width),
+      label: `${width.toFixed(2)} سم`,
+    }));
+  }, [items]);
+
+  const heightFilterOptions = useMemo(() => {
+    const heights = [
+      ...new Set(
+        items
+          .map((item) => Number(item.height))
+          .filter((value) => Number.isFinite(value) && value > 0),
+      ),
+    ].sort((a, b) => a - b);
+
+    return heights.map((height) => ({
+      value: String(height),
+      label: `${height.toFixed(2)} سم`,
+    }));
+  }, [items]);
+
+  const sizeFilterOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: { value: string; label: string }[] = [];
+
+    for (const item of items) {
+      const width = Number(item.width);
+      const height = Number(item.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) continue;
+      if (width <= 0 || height <= 0) continue;
+
+      const key = `${width.toFixed(2)}x${height.toFixed(2)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({
+        value: key,
+        label: formatSizeLabel(width, height),
+      });
+    }
+
+    return options.sort((a, b) => a.label.localeCompare(b.label, "ar"));
+  }, [items]);
+
+  const hasActiveFilters =
+    !!search.trim() ||
+    !!filterTypeId ||
+    !!filterWidth ||
+    !!filterHeight ||
+    !!filterSize;
+
+  const clearFilters = () => {
+    setSearch("");
+    setFilterTypeId(null);
+    setFilterWidth(null);
+    setFilterHeight(null);
+    setFilterSize(null);
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+
+    return items.filter((item) => {
+      const itemWidth = Number(item.width);
+      const itemHeight = Number(item.height);
+
+      if (q) {
+        const typeName = getProductTypeName(item.type_id, productTypes).toLowerCase();
+        const matchesSearch =
+          item.title.toLowerCase().includes(q) ||
+          (item.bag || "").toLowerCase().includes(q) ||
+          typeName.includes(q) ||
+          formatSizeLabel(itemWidth, itemHeight).includes(q);
+        if (!matchesSearch) return false;
+      }
+
+      if (filterTypeId && String(item.type_id ?? "") !== filterTypeId) {
+        return false;
+      }
+
+      if (filterSize) {
+        const [sizeWidth, sizeHeight] = filterSize.split("x").map(Number);
+        if (itemWidth !== sizeWidth || itemHeight !== sizeHeight) return false;
+      } else {
+        if (filterWidth && itemWidth !== Number(filterWidth)) return false;
+        if (filterHeight && itemHeight !== Number(filterHeight)) return false;
+      }
+
+      return true;
+    });
+  }, [
+    items,
+    search,
+    filterTypeId,
+    filterWidth,
+    filterHeight,
+    filterSize,
+    productTypes,
+  ]);
+
+  const handleSizeFilterChange = (value: string | null) => {
+    setFilterSize(value);
+    if (!value) return;
+
+    const [width, height] = value.split("x");
+    setFilterWidth(width);
+    setFilterHeight(height);
+  };
+
+  const handleWidthFilterChange = (value: string | null) => {
+    setFilterWidth(value);
+    setFilterSize(null);
+  };
+
+  const handleHeightFilterChange = (value: string | null) => {
+    setFilterHeight(value);
+    setFilterSize(null);
+  };
 
   const piecePreview = getPieceAreaM2(
     Number(form.width) || 0,
@@ -274,15 +437,84 @@ export default function CeramicsPage() {
         </Button>
       </Group>
 
-      <Paper shadow="xs" p="md" radius="md" withBorder>
-        <TextInput
-          placeholder="البحث عن منتجات السيراميك..."
-          leftSection={<IconSearch size={16} />}
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          mb="md"
-        />
+      <Paper shadow="xs" p="md" radius="md" withBorder mb="md">
+        <Group justify="space-between" mb="sm" wrap="wrap" gap="sm">
+          <Group gap="xs">
+            <IconFilter size={18} />
+            <Text fw={600}>تصفية المنتجات</Text>
+          </Group>
+          <Group gap="xs">
+            <Badge variant="light" color="violet" size="lg">
+              {filtered.length} / {items.length} منتج
+            </Badge>
+            {hasActiveFilters && (
+              <Button
+                variant="subtle"
+                color="gray"
+                size="xs"
+                leftSection={<IconX size={14} />}
+                onClick={clearFilters}
+              >
+                مسح التصفية
+              </Button>
+            )}
+          </Group>
+        </Group>
 
+        <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 5 }} spacing="sm">
+          <Select
+            label="نوع المنتج"
+            placeholder="كل الأنواع"
+            data={typeFilterOptions}
+            value={filterTypeId}
+            onChange={setFilterTypeId}
+            clearable
+            searchable
+            nothingFoundMessage="لا توجد أنواع"
+          />
+          <Select
+            label="المقاس الكامل"
+            placeholder="كل المقاسات"
+            data={sizeFilterOptions}
+            value={filterSize}
+            onChange={handleSizeFilterChange}
+            clearable
+            searchable
+            nothingFoundMessage="لا توجد مقاسات"
+          />
+          <Select
+            label="العرض (سم)"
+            placeholder="كل الأعراض"
+            data={widthFilterOptions}
+            value={filterWidth}
+            onChange={handleWidthFilterChange}
+            clearable
+            searchable
+            nothingFoundMessage="لا توجد أعراض"
+            disabled={!!filterSize}
+          />
+          <Select
+            label="الارتفاع (سم)"
+            placeholder="كل الارتفاعات"
+            data={heightFilterOptions}
+            value={filterHeight}
+            onChange={handleHeightFilterChange}
+            clearable
+            searchable
+            nothingFoundMessage="لا توجد ارتفاعات"
+            disabled={!!filterSize}
+          />
+          <TextInput
+            label="بحث"
+            placeholder="العنوان، النوع، المقاس..."
+            leftSection={<IconSearch size={16} />}
+            value={search}
+            onChange={(e) => setSearch(e.currentTarget.value)}
+          />
+        </SimpleGrid>
+      </Paper>
+
+      <Paper shadow="xs" p="md" radius="md" withBorder>
         <Box pos="relative" mih={200}>
           <LoadingOverlay visible={isLoading} />
           <ScrollArea>
@@ -291,9 +523,10 @@ export default function CeramicsPage() {
                 <Table.Tr>
                   <Table.Th>#</Table.Th>
                   <Table.Th>العنوان</Table.Th>
+                  <Table.Th>النوع</Table.Th>
                   <Table.Th>المخزون (م²)</Table.Th>
                   <Table.Th>الطبلية (م²)</Table.Th>
-                  <Table.Th>الصندوق (م²)</Table.Th>
+                  <Table.Th>الصندوق (م²/قطعة)</Table.Th>
                   <Table.Th>المقاس</Table.Th>
                   <Table.Th>مساحة القطعة</Table.Th>
                   <Table.Th>السعر/م²</Table.Th>
@@ -304,11 +537,13 @@ export default function CeramicsPage() {
               <Table.Tbody>
                 {filtered.length === 0 ? (
                   <Table.Tr>
-                    <Table.Td colSpan={10}>
+                    <Table.Td colSpan={11}>
                       <Text ta="center" c="dimmed" py="xl">
                         {isLoading
                           ? "جاري التحميل..."
-                          : "لا توجد منتجات سيراميك"}
+                          : hasActiveFilters
+                            ? "لا توجد منتجات مطابقة للتصفية"
+                            : "لا توجد منتجات سيراميك"}
                       </Text>
                     </Table.Td>
                   </Table.Tr>
@@ -317,6 +552,9 @@ export default function CeramicsPage() {
                     <Table.Tr key={item.id}>
                       <Table.Td>{idx + 1}</Table.Td>
                       <Table.Td fw={500}>{item.title}</Table.Td>
+                      <Table.Td>
+                        {getProductTypeName(item.type_id, productTypes)}
+                      </Table.Td>
                       <Table.Td>{Number(item.quantity).toFixed(2)}</Table.Td>
                       <Table.Td>{Number(item.bag_quantity).toFixed(2)}</Table.Td>
                       <Table.Td>
@@ -399,6 +637,7 @@ export default function CeramicsPage() {
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
+                required
                 value={form.sandouq_m2}
                 onChange={(val) => setForm({ ...form, sandouq_m2: val })}
               />
@@ -432,7 +671,7 @@ export default function CeramicsPage() {
 
             {piecePreview > 0 && (
               <Text size="sm" c="dimmed">
-                مساحة القطعة الواحدة: {piecePreview.toFixed(2)} م² —{" "}
+                مساحة القطعة من المقاس: {piecePreview.toFixed(2)} م² —{" "}
                 {formatCeramicDimensions(
                   Number(form.width) || 0,
                   Number(form.height) || 0,
