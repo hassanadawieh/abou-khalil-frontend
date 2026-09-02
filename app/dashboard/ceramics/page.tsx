@@ -526,7 +526,7 @@ export default function CeramicsPage() {
                   <Table.Th>النوع</Table.Th>
                   <Table.Th>المخزون (م²)</Table.Th>
                   <Table.Th>الطبلية (م²)</Table.Th>
-                  <Table.Th>الصندوق (م²/قطعة)</Table.Th>
+                  <Table.Th>الصندوق (م²)</Table.Th>
                   <Table.Th>المقاس</Table.Th>
                   <Table.Th>مساحة القطعة</Table.Th>
                   <Table.Th>السعر/م²</Table.Th>

@@ -21,8 +21,11 @@ import { IconArrowLeft, IconPrinter } from "@tabler/icons-react";
 import api from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import {
+  calculateCeramicPreparation,
+  formatCeramicPreparation,
+  formatSandouqCountLabel,
   getEffectiveSandouqM2,
-  sandouqCountFromM2,
+  getPieceAreaM2,
 } from "@/lib/ceramic-m2";
 import type { Invoice, InvoiceType } from "@/types";
 import styles from "./page.module.css";
@@ -112,17 +115,32 @@ export default function StandalonePrintInvoicePage({
       const isCeramic = itemType === "ceramic";
 
       let sandouqCapacityM2: number | null = null;
-      let sandouqCount: number | null = null;
+      let sandouqCountLabel = "-";
+      let preparationLabel = "-";
 
       if (isCeramic) {
+        const width = Number(raw.width) || 0;
+        const height = Number(raw.height) || 0;
+        const tabliyaM2 = Number(raw.bag_quantity) || 0;
         sandouqCapacityM2 = getEffectiveSandouqM2(
-          Number(raw.width) || 0,
-          Number(raw.height) || 0,
+          width,
+          height,
           Number(raw.sandouq_m2) || 0,
         );
-        if (sandouqCapacityM2 > 0) {
-          sandouqCount = sandouqCountFromM2(quantity, sandouqCapacityM2);
-        }
+        const pieceAreaM2 = getPieceAreaM2(width, height);
+        sandouqCountLabel = formatSandouqCountLabel(
+          quantity,
+          sandouqCapacityM2 || 0,
+          pieceAreaM2,
+        );
+        preparationLabel = formatCeramicPreparation(
+          calculateCeramicPreparation(
+            quantity,
+            tabliyaM2,
+            sandouqCapacityM2 || 0,
+            pieceAreaM2,
+          ),
+        );
       }
 
       return {
@@ -133,12 +151,12 @@ export default function StandalonePrintInvoicePage({
           ? quantity.toFixed(2)
           : String(quantity),
         place: safeText(raw.place) || "",
+        preparationLabel,
         sandouqCapacityLabel:
           sandouqCapacityM2 != null && sandouqCapacityM2 > 0
             ? sandouqCapacityM2.toFixed(2)
             : "-",
-        sandouqCountLabel:
-          sandouqCount != null && sandouqCount > 0 ? String(sandouqCount) : "-",
+        sandouqCountLabel,
         unitPrice,
         lineTotal: unitPrice * quantity,
         isCeramic,
@@ -335,10 +353,9 @@ export default function StandalonePrintInvoicePage({
                 <thead>
                   <tr>
                     <th style={{ width: "14%" }}>رقم المنتج</th>
-                    <th style={{ width: "14%" }}>متر مربع</th>
-                    <th style={{ width: "22%" }}>مكان المنتج</th>
-                    <th style={{ width: "18%" }}>سعة الصندوق m²</th>
-                    <th style={{ width: "14%" }}>عدد الصناديق</th>
+                    <th style={{ width: "12%" }}>متر مربع</th>
+                    <th style={{ width: "18%" }}>مكان المنتج</th>
+                    <th style={{ width: "56%" }}>التجهيز</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -347,8 +364,7 @@ export default function StandalonePrintInvoicePage({
                       <td>{it.title}</td>
                       <td>{it.squareMetersLabel}</td>
                       <td>{it.place || "-"}</td>
-                      <td>{it.sandouqCapacityLabel}</td>
-                      <td>{it.sandouqCountLabel}</td>
+                      <td>{it.isCeramic ? it.preparationLabel : "-"}</td>
                     </tr>
                   ))}
                 </tbody>

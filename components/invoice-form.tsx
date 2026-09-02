@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,9 +52,7 @@ import {
   formatCeramicDimensions,
   formatCeramicPreparation,
   getPieceAreaM2,
-  roundUpToSandouqM2,
-  sandouqCountFromM2,
-  getEffectiveSandouqM2,
+  sanitizeCeramicQtyDraft,
 } from "@/lib/ceramic-m2";
 import type {
   CeramicItem,
@@ -85,15 +83,9 @@ interface CartItem {
   pieceAreaM2?: number;
 }
 
-function getItemSandouqStep(item: CartItem): number {
+function getItemPieceStep(item: CartItem): number {
   if (item.item_type !== "ceramic") return 1;
-  return (
-    getEffectiveSandouqM2(
-      item.width ?? 0,
-      item.height ?? 0,
-      item.sandouqM2,
-    ) || 0.01
-  );
+  return item.pieceAreaM2 && item.pieceAreaM2 > 0 ? item.pieceAreaM2 : 0.01;
 }
 
 function getEffectiveCartQty(
@@ -107,10 +99,7 @@ function getEffectiveCartQty(
     if (raw === "") return item.quantity;
     const requested = Number(raw);
     if (!Number.isFinite(requested) || requested <= 0) return 0;
-    if (item.item_type === "ceramic") {
-      return roundUpToSandouqM2(requested, getItemSandouqStep(item));
-    }
-    return requested;
+    return Number(requested.toFixed(2));
   }
 
   return item.quantity;
@@ -250,6 +239,21 @@ function InvoiceFormInner({
   const [cart, setCart] = useState<CartItem[]>(initialValues.cart);
   const [productSearch, setProductSearch] = useState("");
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const qtyDraftsRef = useRef(qtyDrafts);
+
+  useEffect(() => {
+    qtyDraftsRef.current = qtyDrafts;
+  }, [qtyDrafts]);
+
+  const clearQtyDraft = useCallback((itemId: number, itemType: InvoiceType) => {
+    const key = cartItemKey(itemType, itemId);
+    setQtyDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   // ====== Product Details Modal ======
   const [
@@ -321,17 +325,16 @@ function InvoiceFormInner({
 
       const stockM2 = Number(product.quantity) || 0;
       const ceramic = isCeramic ? (product as CeramicItem) : null;
-      const sandouqStep =
+      const pieceStep =
         isCeramic && ceramic
-          ? getEffectiveSandouqM2(
+          ? getPieceAreaM2(
               Number(ceramic.width) || 0,
               Number(ceramic.height) || 0,
-              Number(ceramic.sandouq_m2) || 0,
             ) || 0.01
           : 1;
 
       if (existing) {
-        const nextQty = Number((existing.quantity + sandouqStep).toFixed(2));
+        const nextQty = Number((existing.quantity + pieceStep).toFixed(2));
         if (nextQty > existing.maxQuantity + 0.001) {
           notifications.show({
             title: "نفذ المخزون",
@@ -375,7 +378,7 @@ function InvoiceFormInner({
         }
 
         const initialQty = isCeramic
-          ? Math.min(sandouqStep, stockM2)
+          ? Math.min(pieceStep, stockM2)
           : 1;
 
         setCart((prev) => [
@@ -407,13 +410,14 @@ function InvoiceFormInner({
 
   const updateCartQty = useCallback(
     (itemId: number, itemType: InvoiceType, delta: number) => {
+      clearQtyDraft(itemId, itemType);
       setCart(
         (prev) =>
           prev
             .map((c) => {
               if (c.item_id === itemId && c.item_type === itemType) {
                 const step =
-                  c.item_type === "ceramic" ? getItemSandouqStep(c) : 1;
+                  c.item_type === "ceramic" ? getItemPieceStep(c) : 1;
                 const signedDelta = delta > 0 ? step : -step;
                 const newQty = Number((c.quantity + signedDelta).toFixed(2));
                 if (newQty <= 0) return null;
@@ -435,7 +439,7 @@ function InvoiceFormInner({
             .filter(Boolean) as CartItem[],
       );
     },
-    [],
+    [clearQtyDraft],
   );
 
   const setCartQty = useCallback(
@@ -475,11 +479,11 @@ function InvoiceFormInner({
     (item: CartItem, val: string | number) => {
       const key = cartItemKey(item.item_type, item.item_id);
       if (item.item_type === "ceramic") {
-        if (val === "" || val === undefined || val === null) {
-          setQtyDrafts((prev) => ({ ...prev, [key]: "" }));
-          return;
-        }
-        setQtyDrafts((prev) => ({ ...prev, [key]: String(val) }));
+        // Keep the row while editing — never remove on keystroke / Delete / Backspace.
+        const draft = sanitizeCeramicQtyDraft(
+          val === undefined || val === null ? "" : String(val),
+        );
+        setQtyDrafts((prev) => ({ ...prev, [key]: draft }));
         return;
       }
       setCartQty(item.item_id, item.item_type, Number(val) || 0);
@@ -507,15 +511,18 @@ function InvoiceFormInner({
     (item: CartItem) => {
       const key = cartItemKey(item.item_type, item.item_id);
       if (item.item_type !== "ceramic") return;
-      if (!Object.prototype.hasOwnProperty.call(qtyDrafts, key)) return;
 
-      const raw = qtyDrafts[key];
+      const drafts = qtyDraftsRef.current;
+      if (!Object.prototype.hasOwnProperty.call(drafts, key)) return;
+
+      const raw = drafts[key];
       setQtyDrafts((prev) => {
         const next = { ...prev };
         delete next[key];
         return next;
       });
 
+      // Remove only after leaving the field with an empty / invalid value.
       if (raw.trim() === "") {
         removeFromCart(item.item_id, item.item_type);
         return;
@@ -527,8 +534,7 @@ function InvoiceFormInner({
         return;
       }
 
-      const sandouqStep = getItemSandouqStep(item);
-      const finalQty = roundUpToSandouqM2(requested, sandouqStep);
+      const finalQty = Number(requested.toFixed(2));
 
       setCart((prev) =>
         prev.map((c) =>
@@ -544,18 +550,9 @@ function InvoiceFormInner({
           message: getOverStockMessage(item),
           color: "red",
         });
-      } else if (
-        sandouqStep > 0 &&
-        Math.abs(finalQty - requested) > 0.001
-      ) {
-        notifications.show({
-          title: "تقريب للصندوق",
-          message: `تم تعديل ${requested.toFixed(2)} م² إلى ${finalQty.toFixed(2)} م² (${sandouqCountFromM2(finalQty, sandouqStep)} صندوق)`,
-          color: "blue",
-        });
       }
     },
-    [qtyDrafts, removeFromCart],
+    [removeFromCart],
   );
 
   const resolveCartForSubmit = useCallback((): CartItem[] => {
@@ -574,8 +571,7 @@ function InvoiceFormInner({
         const requested = Number(raw);
         if (!Number.isFinite(requested) || requested <= 0) return null;
 
-        const sandouqStep = getItemSandouqStep(item);
-        const finalQty = roundUpToSandouqM2(requested, sandouqStep);
+        const finalQty = Number(requested.toFixed(2));
         if (finalQty <= 0) return null;
 
         return { ...item, quantity: finalQty };
@@ -1132,15 +1128,19 @@ function InvoiceFormInner({
                             />
                           )}
 
-                          {item.item_type === "ceramic" &&
-                            getItemSandouqStep(item) > 0 && (
+                          {item.item_type === "ceramic" && (
                               <Text size="xs" c="teal" mt={4} lineClamp={2}>
                                 التجهيز:{" "}
                                 {formatCeramicPreparation(
                                   calculateCeramicPreparation(
                                     effectiveQty,
                                     item.tabliyaM2 ?? 0,
-                                    getItemSandouqStep(item),
+                                    item.sandouqM2 ?? 0,
+                                    item.pieceAreaM2 ??
+                                      getPieceAreaM2(
+                                        item.width ?? 0,
+                                        item.height ?? 0,
+                                      ),
                                   ),
                                 )}
                               </Text>
@@ -1182,32 +1182,73 @@ function InvoiceFormInner({
                           >
                             <IconMinus size={12} />
                           </ActionIcon>
-                          <NumberInput
-                            value={getCartQtyValue(item)}
-                            onChange={(val) =>
-                              handleCartQtyChange(item, val ?? "")
-                            }
-                            onBlur={() => commitCeramicCartQty(item)}
-                            min={item.item_type === "ceramic" ? 0 : 1}
-                            step={
-                              item.item_type === "ceramic"
-                                ? getItemSandouqStep(item)
-                                : 1
-                            }
-                            decimalScale={item.item_type === "ceramic" ? 2 : 0}
-                            size="xs"
-                            w={item.item_type === "ceramic" ? 72 : 60}
-                            hideControls
-                            styles={{
-                              input: {
-                                textAlign: "center",
-                                fontWeight: 600,
-                                color: overStock
-                                  ? "var(--mantine-color-red-7)"
-                                  : undefined,
-                              },
-                            }}
-                          />
+                          {item.item_type === "ceramic" ? (
+                            <TextInput
+                              value={String(getCartQtyValue(item))}
+                              onChange={(e) =>
+                                handleCartQtyChange(
+                                  item,
+                                  e.currentTarget.value,
+                                )
+                              }
+                              onFocus={() => {
+                                const key = cartItemKey(
+                                  item.item_type,
+                                  item.item_id,
+                                );
+                                if (
+                                  !Object.prototype.hasOwnProperty.call(
+                                    qtyDraftsRef.current,
+                                    key,
+                                  )
+                                ) {
+                                  setQtyDrafts((prev) => ({
+                                    ...prev,
+                                    [key]: String(item.quantity),
+                                  }));
+                                }
+                              }}
+                              onBlur={() => commitCeramicCartQty(item)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              size="xs"
+                              w={72}
+                              styles={{
+                                input: {
+                                  textAlign: "center",
+                                  fontWeight: 600,
+                                  color: overStock
+                                    ? "var(--mantine-color-red-7)"
+                                    : undefined,
+                                },
+                              }}
+                            />
+                          ) : (
+                            <NumberInput
+                              value={getCartQtyValue(item)}
+                              onChange={(val) =>
+                                handleCartQtyChange(item, val ?? "")
+                              }
+                              min={1}
+                              step={1}
+                              decimalScale={0}
+                              size="xs"
+                              w={60}
+                              hideControls
+                              styles={{
+                                input: {
+                                  textAlign: "center",
+                                  fontWeight: 600,
+                                  color: overStock
+                                    ? "var(--mantine-color-red-7)"
+                                    : undefined,
+                                },
+                              }}
+                            />
+                          )}
                           <ActionIcon
                             variant="light"
                             size="sm"
@@ -1413,15 +1454,19 @@ function InvoiceFormInner({
                               />
                             )}
 
-                            {item.item_type === "ceramic" &&
-                              getItemSandouqStep(item) > 0 && (
+                            {item.item_type === "ceramic" && (
                                 <Text size="xs" c="teal" mt={4} lineClamp={2}>
                                   التجهيز:{" "}
                                   {formatCeramicPreparation(
                                     calculateCeramicPreparation(
                                       effectiveQty,
                                       item.tabliyaM2 ?? 0,
-                                      getItemSandouqStep(item),
+                                      item.sandouqM2 ?? 0,
+                                      item.pieceAreaM2 ??
+                                        getPieceAreaM2(
+                                          item.width ?? 0,
+                                          item.height ?? 0,
+                                        ),
                                     ),
                                   )}
                                 </Text>
@@ -1465,32 +1510,73 @@ function InvoiceFormInner({
                             >
                               <IconMinus size={12} />
                             </ActionIcon>
-                            <NumberInput
-                              value={getCartQtyValue(item)}
-                              onChange={(val) =>
-                                handleCartQtyChange(item, val ?? "")
-                              }
-                              onBlur={() => commitCeramicCartQty(item)}
-                              min={item.item_type === "ceramic" ? 0 : 1}
-                              step={
-                                item.item_type === "ceramic"
-                                  ? getItemSandouqStep(item)
-                                  : 1
-                              }
-                              decimalScale={item.item_type === "ceramic" ? 2 : 0}
-                              size="xs"
-                              w={item.item_type === "ceramic" ? 72 : 60}
-                              hideControls
-                              styles={{
-                                input: {
-                                  textAlign: "center",
-                                  fontWeight: 600,
-                                  color: overStock
-                                    ? "var(--mantine-color-red-7)"
-                                    : undefined,
-                                },
-                              }}
-                            />
+                            {item.item_type === "ceramic" ? (
+                              <TextInput
+                                value={String(getCartQtyValue(item))}
+                                onChange={(e) =>
+                                  handleCartQtyChange(
+                                    item,
+                                    e.currentTarget.value,
+                                  )
+                                }
+                                onFocus={() => {
+                                  const key = cartItemKey(
+                                    item.item_type,
+                                    item.item_id,
+                                  );
+                                  if (
+                                    !Object.prototype.hasOwnProperty.call(
+                                      qtyDraftsRef.current,
+                                      key,
+                                    )
+                                  ) {
+                                    setQtyDrafts((prev) => ({
+                                      ...prev,
+                                      [key]: String(item.quantity),
+                                    }));
+                                  }
+                                }}
+                                onBlur={() => commitCeramicCartQty(item)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                size="xs"
+                                w={72}
+                                styles={{
+                                  input: {
+                                    textAlign: "center",
+                                    fontWeight: 600,
+                                    color: overStock
+                                      ? "var(--mantine-color-red-7)"
+                                      : undefined,
+                                  },
+                                }}
+                              />
+                            ) : (
+                              <NumberInput
+                                value={getCartQtyValue(item)}
+                                onChange={(val) =>
+                                  handleCartQtyChange(item, val ?? "")
+                                }
+                                min={1}
+                                step={1}
+                                decimalScale={0}
+                                size="xs"
+                                w={60}
+                                hideControls
+                                styles={{
+                                  input: {
+                                    textAlign: "center",
+                                    fontWeight: 600,
+                                    color: overStock
+                                      ? "var(--mantine-color-red-7)"
+                                      : undefined,
+                                  },
+                                }}
+                              />
+                            )}
                             <ActionIcon
                               variant="light"
                               size="sm"
