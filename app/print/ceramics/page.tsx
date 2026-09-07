@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -101,6 +101,20 @@ function filterCeramicItems(
 }
 
 export default function PrintCeramicsPage() {
+  return (
+    <Suspense
+      fallback={
+        <Center py="xl">
+          <Loader size="lg" />
+        </Center>
+      }
+    >
+      <PrintCeramicsContent />
+    </Suspense>
+  );
+}
+
+function PrintCeramicsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const auto = searchParams.get("auto") === "1";
