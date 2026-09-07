@@ -354,8 +354,9 @@ export default function StandalonePrintInvoicePage({
                   <tr>
                     <th style={{ width: "14%" }}>رقم المنتج</th>
                     <th style={{ width: "12%" }}>متر مربع</th>
-                    <th style={{ width: "18%" }}>مكان المنتج</th>
-                    <th style={{ width: "56%" }}>التجهيز</th>
+                    <th style={{ width: "16%" }}>مكان المنتج</th>
+                    <th style={{ width: "14%" }}>سعة الصندوق m²</th>
+                    <th style={{ width: "44%" }}>التجهيز</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -364,6 +365,7 @@ export default function StandalonePrintInvoicePage({
                       <td>{it.title}</td>
                       <td>{it.squareMetersLabel}</td>
                       <td>{it.place || "-"}</td>
+                      <td>{it.isCeramic ? it.sandouqCapacityLabel : "-"}</td>
                       <td>{it.isCeramic ? it.preparationLabel : "-"}</td>
                     </tr>
                   ))}

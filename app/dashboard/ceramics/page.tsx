@@ -30,6 +30,7 @@ import {
   IconSearch,
   IconFilter,
   IconX,
+  IconPrinter,
 } from "@tabler/icons-react";
 import api from "@/lib/api";
 import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
@@ -423,6 +424,30 @@ export default function CeramicsPage() {
     setFilterSize(null);
   };
 
+  const handlePrintFiltered = () => {
+    if (filtered.length === 0) {
+      notifications.show({
+        title: "لا توجد منتجات",
+        message: "لا يمكن الطباعة لأنه لا توجد منتجات مطابقة حالياً",
+        color: "orange",
+      });
+      return;
+    }
+
+    const params = new URLSearchParams();
+    params.set("auto", "1");
+    if (search.trim()) params.set("search", search.trim());
+    if (filterTypeId) params.set("type", filterTypeId);
+    if (filterSize) {
+      params.set("size", filterSize);
+    } else {
+      if (filterWidth) params.set("width", filterWidth);
+      if (filterHeight) params.set("height", filterHeight);
+    }
+
+    window.open(`/print/ceramics?${params.toString()}`, "_blank", "noopener,noreferrer");
+  };
+
   const piecePreview = getPieceAreaM2(
     Number(form.width) || 0,
     Number(form.height) || 0,
@@ -430,11 +455,23 @@ export default function CeramicsPage() {
 
   return (
     <Box>
-      <Group justify="space-between" mb="md">
+      <Group justify="space-between" mb="md" wrap="wrap">
         <Title order={2}>منتجات السيراميك</Title>
-        <Button leftSection={<IconPlus size={18} />} onClick={handleOpenCreate}>
-          إضافة منتج سيراميك
-        </Button>
+        <Group gap="sm">
+          <Button
+            variant="light"
+            color="gray"
+            leftSection={<IconPrinter size={18} />}
+            onClick={handlePrintFiltered}
+            disabled={isLoading || filtered.length === 0}
+          >
+            طباعة القائمة
+            {hasActiveFilters ? ` (${filtered.length})` : ""}
+          </Button>
+          <Button leftSection={<IconPlus size={18} />} onClick={handleOpenCreate}>
+            إضافة منتج سيراميك
+          </Button>
+        </Group>
       </Group>
 
       <Paper shadow="xs" p="md" radius="md" withBorder mb="md">

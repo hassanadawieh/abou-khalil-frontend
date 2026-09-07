@@ -464,6 +464,20 @@ function InvoiceFormInner({
     [],
   );
 
+  const setCartPrice = useCallback(
+    (itemId: number, itemType: InvoiceType, price: number) => {
+      const nextPrice = Number.isFinite(price) ? Math.max(0, price) : 0;
+      setCart((prev) =>
+        prev.map((c) =>
+          c.item_id === itemId && c.item_type === itemType
+            ? { ...c, price: Number(nextPrice.toFixed(2)) }
+            : c,
+        ),
+      );
+    },
+    [],
+  );
+
   const getCartQtyValue = useCallback(
     (item: CartItem): string | number => {
       const key = cartItemKey(item.item_type, item.item_id);
@@ -743,6 +757,7 @@ function InvoiceFormInner({
         item_type: c.item_type,
         item_id: c.item_id,
         quantity: c.quantity,
+        unit_price: Number(c.price) || 0,
         ...(c.item_type === "ceramic"
           ? { place: (c.place ?? "").toString() }
           : {}),
@@ -1108,23 +1123,63 @@ function InvoiceFormInner({
                             {item.details}
                           </Text>
 
-                          {item.item_type === "ceramic" && (
-                            <TextInput
-                              placeholder="المكان (اختياري)"
-                              value={item.place || ""}
-                              onChange={(e) => {
-                                const value = e.currentTarget.value;
-                                setCart((prev) =>
-                                  prev.map((c) =>
-                                    c.item_id === item.item_id &&
-                                    c.item_type === item.item_type
-                                      ? { ...c, place: value }
-                                      : c,
-                                  ),
-                                );
-                              }}
+                          {item.item_type === "ceramic" ? (
+                            <Group gap={6} mt={6} grow preventGrowOverflow={false}>
+                              <TextInput
+                                placeholder="المكان (اختياري)"
+                                value={item.place || ""}
+                                onChange={(e) => {
+                                  const value = e.currentTarget.value;
+                                  setCart((prev) =>
+                                    prev.map((c) =>
+                                      c.item_id === item.item_id &&
+                                      c.item_type === item.item_type
+                                        ? { ...c, place: value }
+                                        : c,
+                                    ),
+                                  );
+                                }}
+                                size="xs"
+                                style={{ flex: 1.2, minWidth: 0 }}
+                              />
+                              <NumberInput
+                                placeholder="السعر"
+                                value={item.price}
+                                onChange={(val) =>
+                                  setCartPrice(
+                                    item.item_id,
+                                    item.item_type,
+                                    Number(val) || 0,
+                                  )
+                                }
+                                min={0}
+                                decimalScale={2}
+                                fixedDecimalScale
+                                prefix="$"
+                                size="xs"
+                                hideControls
+                                style={{ flex: 0.8, minWidth: 72 }}
+                              />
+                            </Group>
+                          ) : (
+                            <NumberInput
+                              placeholder="السعر"
+                              label="السعر"
+                              value={item.price}
+                              onChange={(val) =>
+                                setCartPrice(
+                                  item.item_id,
+                                  item.item_type,
+                                  Number(val) || 0,
+                                )
+                              }
+                              min={0}
+                              decimalScale={2}
+                              fixedDecimalScale
+                              prefix="$"
                               size="xs"
                               mt={6}
+                              hideControls
                             />
                           )}
 
@@ -1152,9 +1207,8 @@ function InvoiceFormInner({
                             </Text>
                           )}
 
-                          <Text size="xs" c="blue" fw={500}>
-                            ${Number(item.price).toFixed(2)}{" "}
-                            {item.item_type === "ceramic" ? "للمتر²" : "للقطعة"}
+                          <Text size="xs" c="dimmed" mt={2}>
+                            {item.item_type === "ceramic" ? "سعر المتر²" : "سعر القطعة"}
                           </Text>
                         </Box>
                         <Tooltip label="إزالة العنصر">
@@ -1434,23 +1488,63 @@ function InvoiceFormInner({
                               {item.details}
                             </Text>
 
-                            {item.item_type === "ceramic" && (
-                              <TextInput
-                                placeholder="المكان (اختياري)"
-                                value={item.place || ""}
-                                onChange={(e) => {
-                                  const value = e.currentTarget.value;
-                                  setCart((prev) =>
-                                    prev.map((c) =>
-                                      c.item_id === item.item_id &&
-                                      c.item_type === item.item_type
-                                        ? { ...c, place: value }
-                                        : c,
-                                    ),
-                                  );
-                                }}
+                            {item.item_type === "ceramic" ? (
+                              <Group gap={6} mt={6} grow preventGrowOverflow={false}>
+                                <TextInput
+                                  placeholder="المكان (اختياري)"
+                                  value={item.place || ""}
+                                  onChange={(e) => {
+                                    const value = e.currentTarget.value;
+                                    setCart((prev) =>
+                                      prev.map((c) =>
+                                        c.item_id === item.item_id &&
+                                        c.item_type === item.item_type
+                                          ? { ...c, place: value }
+                                          : c,
+                                      ),
+                                    );
+                                  }}
+                                  size="xs"
+                                  style={{ flex: 1.2, minWidth: 0 }}
+                                />
+                                <NumberInput
+                                  placeholder="السعر"
+                                  value={item.price}
+                                  onChange={(val) =>
+                                    setCartPrice(
+                                      item.item_id,
+                                      item.item_type,
+                                      Number(val) || 0,
+                                    )
+                                  }
+                                  min={0}
+                                  decimalScale={2}
+                                  fixedDecimalScale
+                                  prefix="$"
+                                  size="xs"
+                                  hideControls
+                                  style={{ flex: 0.8, minWidth: 72 }}
+                                />
+                              </Group>
+                            ) : (
+                              <NumberInput
+                                placeholder="السعر"
+                                label="السعر"
+                                value={item.price}
+                                onChange={(val) =>
+                                  setCartPrice(
+                                    item.item_id,
+                                    item.item_type,
+                                    Number(val) || 0,
+                                  )
+                                }
+                                min={0}
+                                decimalScale={2}
+                                fixedDecimalScale
+                                prefix="$"
                                 size="xs"
                                 mt={6}
+                                hideControls
                               />
                             )}
 
@@ -1478,11 +1572,10 @@ function InvoiceFormInner({
                               </Text>
                             )}
 
-                            <Text size="xs" c="blue" fw={500}>
-                              ${Number(item.price).toFixed(2)}{" "}
+                            <Text size="xs" c="dimmed" mt={2}>
                               {item.item_type === "ceramic"
-                                ? "للمتر²"
-                                : "للقطعة"}
+                                ? "سعر المتر²"
+                                : "سعر القطعة"}
                             </Text>
                           </Box>
                           <Tooltip label="إزالة العنصر">
