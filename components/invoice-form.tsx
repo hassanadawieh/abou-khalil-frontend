@@ -51,7 +51,9 @@ import {
   cartItemKey,
   formatCeramicDimensions,
   formatCeramicPreparation,
-  getPieceAreaM2,
+  getPieceCoverageMeters,
+  getCeramicMeterUnitLabel,
+  getCeramicPriceUnitLabel,
   sanitizeCeramicQtyDraft,
 } from "@/lib/ceramic-m2";
 import type {
@@ -81,6 +83,7 @@ interface CartItem {
   width?: number;
   height?: number;
   pieceAreaM2?: number;
+  meterByHeight?: boolean;
 }
 
 function getItemPieceStep(item: CartItem): number {
@@ -114,7 +117,8 @@ function isCartItemOverStock(
 
 function getOverStockMessage(item: CartItem): string {
   if (item.item_type === "ceramic") {
-    return `الكمية أكبر من المخزون — المتوفر ${item.maxQuantity.toFixed(2)} م² فقط`;
+    const unit = getCeramicMeterUnitLabel(item.meterByHeight);
+    return `الكمية أكبر من المخزون — المتوفر ${item.maxQuantity.toFixed(2)} ${unit} فقط`;
   }
   return `الكمية أكبر من المخزون — المتوفر ${item.maxQuantity} فقط`;
 }
@@ -126,6 +130,7 @@ function buildCartFromInvoice(
   healthies: HealthyItem[],
 ): CartItem[] {
   if (!invoice.items || invoice.items.length === 0) return [];
+  const isFakeInvoice = Boolean(invoice.fake_invoice);
   return invoice.items.map((item: InvoiceItem) => {
     const raw = item as unknown as Record<string, unknown>;
     const itemType = (raw.item_type as InvoiceType) || invoice.type;
@@ -144,6 +149,7 @@ function buildCartFromInvoice(
     let width: number | undefined;
     let height: number | undefined;
     let pieceAreaM2: number | undefined;
+    let meterByHeight: boolean | undefined;
 
     if (isCeramic) {
       const found = ceramics.find((c) => c.id === itemId);
@@ -151,7 +157,10 @@ function buildCartFromInvoice(
       height = Number(raw.height ?? found?.height) || 0;
       tabliyaM2 = Number(raw.bag_quantity ?? found?.bag_quantity) || 0;
       sandouqM2 = Number(raw.sandouq_m2 ?? found?.sandouq_m2) || 0;
-      pieceAreaM2 = getPieceAreaM2(width, height);
+      meterByHeight = Boolean(
+        raw.meter_by_height ?? found?.meter_by_height ?? false,
+      );
+      pieceAreaM2 = getPieceCoverageMeters(width, height, meterByHeight);
       details = formatCeramicDimensions(width, height);
     } else {
       details = (raw.color as string) || "";
@@ -160,10 +169,17 @@ function buildCartFromInvoice(
     let maxQty = 9999;
     if (isCeramic) {
       const found = ceramics.find((c) => c.id === itemId);
-      if (found) maxQty = Number(found.quantity) + qty;
+      // Draft invoices never deducted stock, so don't add qty back.
+      if (found) {
+        maxQty = isFakeInvoice
+          ? Number(found.quantity)
+          : Number(found.quantity) + qty;
+      }
     } else {
       const found = healthies.find((h) => h.id === itemId);
-      if (found) maxQty = found.quantity + qty;
+      if (found) {
+        maxQty = isFakeInvoice ? found.quantity : found.quantity + qty;
+      }
     }
 
     return {
@@ -182,6 +198,7 @@ function buildCartFromInvoice(
       width,
       height,
       pieceAreaM2,
+      meterByHeight,
     };
   });
 }
@@ -193,6 +210,7 @@ interface InitialValues {
   discount: number;
   delivery_price: number;
   cart: CartItem[];
+  fake_invoice: boolean;
 }
 
 // ====================================
@@ -240,6 +258,7 @@ function InvoiceFormInner({
   const [productSearch, setProductSearch] = useState("");
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const qtyDraftsRef = useRef(qtyDrafts);
+  const wasFakeInvoice = Boolean(initialValues.fake_invoice);
 
   useEffect(() => {
     qtyDraftsRef.current = qtyDrafts;
@@ -325,11 +344,14 @@ function InvoiceFormInner({
 
       const stockM2 = Number(product.quantity) || 0;
       const ceramic = isCeramic ? (product as CeramicItem) : null;
+      const meterByHeight = Boolean(ceramic?.meter_by_height);
+      const meterUnit = getCeramicMeterUnitLabel(meterByHeight);
       const pieceStep =
         isCeramic && ceramic
-          ? getPieceAreaM2(
+          ? getPieceCoverageMeters(
               Number(ceramic.width) || 0,
               Number(ceramic.height) || 0,
+              meterByHeight,
             ) || 0.01
           : 1;
 
@@ -338,7 +360,7 @@ function InvoiceFormInner({
         if (nextQty > existing.maxQuantity + 0.001) {
           notifications.show({
             title: "نفذ المخزون",
-            message: `المتوفر فقط ${existing.maxQuantity.toFixed(2)} م² من ${product.title}`,
+            message: `المتوفر فقط ${existing.maxQuantity.toFixed(2)} ${meterUnit} من ${product.title}`,
             color: "orange",
           });
           return;
@@ -398,8 +420,13 @@ function InvoiceFormInner({
             sandouqM2,
             width,
             height,
+            meterByHeight: isCeramic ? meterByHeight : undefined,
             pieceAreaM2: isCeramic
-              ? getPieceAreaM2(ceramic!.width, ceramic!.height)
+              ? getPieceCoverageMeters(
+                  Number(ceramic!.width) || 0,
+                  Number(ceramic!.height) || 0,
+                  meterByHeight,
+                )
               : undefined,
           },
         ]);
@@ -426,7 +453,7 @@ function InvoiceFormInner({
                     title: "حد المخزون",
                     message:
                       c.item_type === "ceramic"
-                        ? `متوفر فقط ${c.maxQuantity.toFixed(2)} م²`
+                        ? `متوفر فقط ${c.maxQuantity.toFixed(2)} ${getCeramicMeterUnitLabel(c.meterByHeight)}`
                         : `متوفر فقط ${c.maxQuantity}`,
                     color: "orange",
                   });
@@ -612,8 +639,9 @@ function InvoiceFormInner({
     [cart, qtyDrafts],
   );
 
-  const canSubmitInvoice =
+  const canSubmitAsReal =
     cart.length > 0 && !!customerId && !hasOverStock;
+  const canSubmitAsDraft = cart.length > 0 && !!customerId;
 
   // ====== Submit ======
   const createCustomerMutation = useMutation({
@@ -651,13 +679,18 @@ function InvoiceFormInner({
   const createMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
       api.post("/invoices", payload),
-    onSuccess: (response) => {
+    onSuccess: (response, payload) => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["ceramic-items"] });
+      queryClient.invalidateQueries({ queryKey: ["healthy-items"] });
 
+      const isFake = Boolean(payload.fake_invoice);
       notifications.show({
         title: "نجاح",
-        message: "تم إنشاء الفاتورة بنجاح",
-        color: "green",
+        message: isFake
+          ? "تم إنشاء فاتورة المسودة بنجاح (بدون خصم من المخزون)"
+          : "تم إنشاء الفاتورة بنجاح",
+        color: isFake ? "red" : "green",
       });
 
       const created = response.data as unknown as { id?: unknown };
@@ -686,20 +719,27 @@ function InvoiceFormInner({
   const updateMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
       api.patch(`/invoices/${invoiceId}`, payload),
-    onSuccess: (response) => {
+    onSuccess: (_response, payload) => {
       if (invoiceId) {
-        const updatedInvoice = response.data;
-        queryClient.setQueryData(["invoice", invoiceId], updatedInvoice);
+        queryClient.invalidateQueries({
+          queryKey: ["invoice", invoiceId],
+        });
         queryClient.invalidateQueries({
           queryKey: ["invoice", invoiceId, "print"],
         });
       }
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["ceramic-items"] });
+      queryClient.invalidateQueries({ queryKey: ["healthy-items"] });
 
       notifications.show({
         title: "نجاح",
-        message: "تم تحديث الفاتورة بنجاح",
-        color: "green",
+        message: Boolean(payload.fake_invoice)
+          ? "تم تحديث المسودة بنجاح"
+          : wasFakeInvoice
+            ? "تم تحويل المسودة إلى فاتورة حقيقية وخصم المخزون"
+            : "تم تحديث الفاتورة بنجاح",
+        color: Boolean(payload.fake_invoice) ? "red" : "green",
       });
       router.push("/dashboard/invoices");
     },
@@ -713,7 +753,7 @@ function InvoiceFormInner({
     },
   });
 
-  const handleSubmit = () => {
+  const handleSubmit = (asFake: boolean) => {
     if (!customerId) {
       notifications.show({
         title: "مطلوب",
@@ -723,7 +763,8 @@ function InvoiceFormInner({
       return;
     }
 
-    if (hasOverStock) {
+    // Real invoices (and converting draft → real) must respect stock.
+    if (!asFake && hasOverStock) {
       notifications.show({
         title: "الكمية غير متوفرة",
         message: "يوجد منتجات في السلة بكمية أكبر من المخزون المتاح",
@@ -753,6 +794,7 @@ function InvoiceFormInner({
       delivery_price,
       type: invoiceType,
       customer_id: Number(customerId),
+      fake_invoice: asFake,
       items: submitCart.map((c) => ({
         item_type: c.item_type,
         item_id: c.item_id,
@@ -803,9 +845,16 @@ function InvoiceFormInner({
               {mode === "create" ? "إنشاء فاتورة" : "تعديل فاتورة"}
             </Title>
             {mode === "edit" && invoiceNumber && (
-              <Text size="sm" c="dimmed">
-                {invoiceNumber}
-              </Text>
+              <Group gap="xs" mt={4}>
+                <Text size="sm" c="dimmed">
+                  رقم الفاتورة: {invoiceNumber}
+                </Text>
+                {wasFakeInvoice && (
+                  <Badge color="red" variant="filled">
+                    مسودة
+                  </Badge>
+                )}
+              </Group>
             )}
           </div>
         </Group>
@@ -1011,7 +1060,9 @@ function InvoiceFormInner({
                             c={isCeramic ? "violet" : "teal"}
                           >
                             ${Number(product.price).toFixed(2)}
-                            {isCeramic ? "/م²" : ""}
+                            {isCeramic
+                              ? `/${getCeramicMeterUnitLabel(Boolean(ceramicProduct!.meter_by_height))}`
+                              : ""}
                           </Text>
                           <Badge
                             variant="light"
@@ -1019,7 +1070,9 @@ function InvoiceFormInner({
                             color={product.quantity > 0 ? "green" : "red"}
                           >
                             المخزون: {Number(product.quantity).toFixed(2)}
-                            {isCeramic ? " م²" : ""}
+                            {isCeramic
+                              ? ` ${getCeramicMeterUnitLabel(Boolean(ceramicProduct!.meter_by_height))}`
+                              : ""}
                           </Badge>
                         </Group>
 
@@ -1032,7 +1085,10 @@ function InvoiceFormInner({
                             color={isCeramic ? "violet" : "teal"}
                           >
                             {inCart.quantity.toFixed(2)}
-                            {isCeramic ? " م²" : ""} في السلة
+                            {isCeramic
+                              ? ` ${getCeramicMeterUnitLabel(Boolean(ceramicProduct!.meter_by_height))}`
+                              : ""}{" "}
+                            في السلة
                           </Badge>
                         )}
                       </Card>
@@ -1192,10 +1248,12 @@ function InvoiceFormInner({
                                     item.tabliyaM2 ?? 0,
                                     item.sandouqM2 ?? 0,
                                     item.pieceAreaM2 ??
-                                      getPieceAreaM2(
+                                      getPieceCoverageMeters(
                                         item.width ?? 0,
                                         item.height ?? 0,
+                                        item.meterByHeight,
                                       ),
+                                    item.meterByHeight,
                                   ),
                                 )}
                               </Text>
@@ -1207,8 +1265,10 @@ function InvoiceFormInner({
                             </Text>
                           )}
 
-                          <Text size="xs" c="dimmed" mt={2}>
-                            {item.item_type === "ceramic" ? "سعر المتر²" : "سعر القطعة"}
+                            <Text size="xs" c="dimmed" mt={2}>
+                            {item.item_type === "ceramic"
+                              ? getCeramicPriceUnitLabel(item.meterByHeight)
+                              : "سعر القطعة"}
                           </Text>
                         </Box>
                         <Tooltip label="إزالة العنصر">
@@ -1401,22 +1461,77 @@ function InvoiceFormInner({
 
                 {hasOverStock && (
                   <Text size="sm" c="red" fw={600} ta="center">
-                    لا يمكن إنشاء الفاتورة — يوجد منتجات بكمية أكبر من المخزون
+                    لا يمكن إنشاء فاتورة حقيقية — يوجد منتجات بكمية أكبر من
+                    المخزون (يمكن إنشاء مسودة)
                   </Text>
                 )}
 
-                <Button
-                  fullWidth
-                  size="md"
-                  leftSection={<IconReceipt size={18} />}
-                  onClick={handleSubmit}
-                  loading={isSubmitting}
-                  disabled={!canSubmitInvoice}
-                  color={invoiceType === "ceramic" ? "violet" : "teal"}
-                  mt="xs"
-                >
-                  {mode === "create" ? "إنشاء فاتورة" : "تحديث الفاتورة"}
-                </Button>
+                {mode === "create" ? (
+                  <Stack gap="xs" mt="xs">
+                    <Button
+                      fullWidth
+                      size="md"
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(false)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsReal}
+                      color={invoiceType === "ceramic" ? "violet" : "teal"}
+                    >
+                      إنشاء فاتورة
+                    </Button>
+                    <Button
+                      fullWidth
+                      size="md"
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(true)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsDraft}
+                      color="red"
+                      variant="filled"
+                    >
+                      إنشاء فاتورة كمسودة
+                    </Button>
+                  </Stack>
+                ) : wasFakeInvoice ? (
+                  <Stack gap="xs" mt="xs">
+                    <Button
+                      fullWidth
+                      size="md"
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(true)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsDraft}
+                      color="red"
+                      variant="light"
+                    >
+                      تحديث المسودة
+                    </Button>
+                    <Button
+                      fullWidth
+                      size="md"
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(false)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsReal}
+                      color={invoiceType === "ceramic" ? "violet" : "teal"}
+                    >
+                      تحويل إلى فاتورة حقيقية
+                    </Button>
+                  </Stack>
+                ) : (
+                  <Button
+                    fullWidth
+                    size="md"
+                    leftSection={<IconReceipt size={18} />}
+                    onClick={() => handleSubmit(false)}
+                    loading={isSubmitting}
+                    disabled={!canSubmitAsReal}
+                    color={invoiceType === "ceramic" ? "violet" : "teal"}
+                    mt="xs"
+                  >
+                    تحديث الفاتورة
+                  </Button>
+                )}
 
                 <Button
                   fullWidth
@@ -1557,10 +1672,12 @@ function InvoiceFormInner({
                                       item.tabliyaM2 ?? 0,
                                       item.sandouqM2 ?? 0,
                                       item.pieceAreaM2 ??
-                                        getPieceAreaM2(
+                                        getPieceCoverageMeters(
                                           item.width ?? 0,
                                           item.height ?? 0,
+                                          item.meterByHeight,
                                         ),
+                                      item.meterByHeight,
                                     ),
                                   )}
                                 </Text>
@@ -1574,7 +1691,7 @@ function InvoiceFormInner({
 
                             <Text size="xs" c="dimmed" mt={2}>
                               {item.item_type === "ceramic"
-                                ? "سعر المتر²"
+                                ? getCeramicPriceUnitLabel(item.meterByHeight)
                                 : "سعر القطعة"}
                             </Text>
                           </Box>
@@ -1768,22 +1885,77 @@ function InvoiceFormInner({
 
                   {hasOverStock && (
                     <Text size="sm" c="red" fw={600} ta="center">
-                      لا يمكن إنشاء الفاتورة — يوجد منتجات بكمية أكبر من المخزون
+                      لا يمكن إنشاء فاتورة حقيقية — يوجد منتجات بكمية أكبر من
+                      المخزون (يمكن إنشاء مسودة)
                     </Text>
                   )}
 
-                  <Button
-                    fullWidth
-                    size="md"
-                    leftSection={<IconReceipt size={18} />}
-                    onClick={handleSubmit}
-                    loading={isSubmitting}
-                    disabled={!canSubmitInvoice}
-                    color={invoiceType === "ceramic" ? "violet" : "teal"}
-                    mt="xs"
-                  >
-                    {mode === "create" ? "إنشاء فاتورة" : "تحديث الفاتورة"}
-                  </Button>
+                  {mode === "create" ? (
+                    <Stack gap="xs" mt="xs">
+                      <Button
+                        fullWidth
+                        size="md"
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(false)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsReal}
+                        color={invoiceType === "ceramic" ? "violet" : "teal"}
+                      >
+                        إنشاء فاتورة
+                      </Button>
+                      <Button
+                        fullWidth
+                        size="md"
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(true)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsDraft}
+                        color="red"
+                        variant="filled"
+                      >
+                        إنشاء فاتورة كمسودة
+                      </Button>
+                    </Stack>
+                  ) : wasFakeInvoice ? (
+                    <Stack gap="xs" mt="xs">
+                      <Button
+                        fullWidth
+                        size="md"
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(true)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsDraft}
+                        color="red"
+                        variant="light"
+                      >
+                        تحديث المسودة
+                      </Button>
+                      <Button
+                        fullWidth
+                        size="md"
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(false)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsReal}
+                        color={invoiceType === "ceramic" ? "violet" : "teal"}
+                      >
+                        تحويل إلى فاتورة حقيقية
+                      </Button>
+                    </Stack>
+                  ) : (
+                    <Button
+                      fullWidth
+                      size="md"
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(false)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsReal}
+                      color={invoiceType === "ceramic" ? "violet" : "teal"}
+                      mt="xs"
+                    >
+                      تحديث الفاتورة
+                    </Button>
+                  )}
 
                   <Button
                     fullWidth
@@ -1813,15 +1985,58 @@ function InvoiceFormInner({
                   <Text fw={700} c="green" style={{ whiteSpace: "nowrap" }}>
                     ${totalAmount.toFixed(2)}
                   </Text>
-                  <Button
-                    leftSection={<IconReceipt size={18} />}
-                    onClick={handleSubmit}
-                    loading={isSubmitting}
-                  disabled={!canSubmitInvoice}
-                    color={invoiceType === "ceramic" ? "violet" : "teal"}
-                  >
-                    {mode === "create" ? "إنشاء" : "تحديث"}
-                  </Button>
+                  {mode === "create" ? (
+                    <>
+                      <Button
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(false)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsReal}
+                        color={invoiceType === "ceramic" ? "violet" : "teal"}
+                      >
+                        إنشاء
+                      </Button>
+                      <Button
+                        onClick={() => handleSubmit(true)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsDraft}
+                        color="red"
+                      >
+                        مسودة
+                      </Button>
+                    </>
+                  ) : wasFakeInvoice ? (
+                    <>
+                      <Button
+                        onClick={() => handleSubmit(true)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsDraft}
+                        color="red"
+                        variant="light"
+                      >
+                        مسودة
+                      </Button>
+                      <Button
+                        leftSection={<IconReceipt size={18} />}
+                        onClick={() => handleSubmit(false)}
+                        loading={isSubmitting}
+                        disabled={!canSubmitAsReal}
+                        color={invoiceType === "ceramic" ? "violet" : "teal"}
+                      >
+                        تحويل
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      leftSection={<IconReceipt size={18} />}
+                      onClick={() => handleSubmit(false)}
+                      loading={isSubmitting}
+                      disabled={!canSubmitAsReal}
+                      color={invoiceType === "ceramic" ? "violet" : "teal"}
+                    >
+                      تحديث
+                    </Button>
+                  )}
                 </Group>
               </Group>
             </Paper>
@@ -1878,7 +2093,9 @@ function InvoiceFormInner({
                 style={{ whiteSpace: "nowrap" }}
               >
                 المخزون: {Number(selectedProduct.quantity).toFixed(2)}
-                {"bag" in selectedProduct ? " م²" : ""}
+                {"bag" in selectedProduct
+                  ? ` ${getCeramicMeterUnitLabel(Boolean((selectedProduct as CeramicItem).meter_by_height))}`
+                  : ""}
               </Badge>
             </Group>
 
@@ -1908,18 +2125,49 @@ function InvoiceFormInner({
               <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
-                    مساحة الطبلية
+                    وضع المتر
                   </Text>
                   <Text fw={600}>
-                    {Number(selectedProduct.bag_quantity).toFixed(2)} م²
+                    {Boolean((selectedProduct as CeramicItem).meter_by_height)
+                      ? "حسب الارتفاع (م طولي)"
+                      : "عادي (م²)"}
                   </Text>
                 </Paper>
                 <Paper withBorder p="sm" radius="md">
                   <Text size="xs" c="dimmed">
-                    مساحة الصندوق
+                    تغطية القطعة
                   </Text>
                   <Text fw={600}>
-                    {Number(selectedProduct.sandouq_m2 ?? 0).toFixed(2)} م²
+                    {getPieceCoverageMeters(
+                      Number(selectedProduct.width) || 0,
+                      Number(selectedProduct.height) || 0,
+                      Boolean((selectedProduct as CeramicItem).meter_by_height),
+                    ).toFixed(2)}{" "}
+                    {getCeramicMeterUnitLabel(
+                      Boolean((selectedProduct as CeramicItem).meter_by_height),
+                    )}
+                  </Text>
+                </Paper>
+                <Paper withBorder p="sm" radius="md">
+                  <Text size="xs" c="dimmed">
+                    سعة الطبلية
+                  </Text>
+                  <Text fw={600}>
+                    {Number(selectedProduct.bag_quantity).toFixed(2)}{" "}
+                    {getCeramicMeterUnitLabel(
+                      Boolean((selectedProduct as CeramicItem).meter_by_height),
+                    )}
+                  </Text>
+                </Paper>
+                <Paper withBorder p="sm" radius="md">
+                  <Text size="xs" c="dimmed">
+                    سعة الصندوق
+                  </Text>
+                  <Text fw={600}>
+                    {Number(selectedProduct.sandouq_m2 ?? 0).toFixed(2)}{" "}
+                    {getCeramicMeterUnitLabel(
+                      Boolean((selectedProduct as CeramicItem).meter_by_height),
+                    )}
                   </Text>
                 </Paper>
                 <Paper withBorder p="sm" radius="md">
@@ -2159,6 +2407,7 @@ export default function InvoiceForm({
             ceramicItems,
             healthyItems,
           ),
+          fake_invoice: Boolean(existingInvoice.fake_invoice),
         }
       : {
           invoiceType: "ceramic",
@@ -2166,6 +2415,7 @@ export default function InvoiceForm({
           discount: 0,
           delivery_price: 0,
           cart: [],
+          fake_invoice: false,
         };
 
   return (

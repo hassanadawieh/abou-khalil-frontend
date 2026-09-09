@@ -243,6 +243,7 @@ export default function BalancePage() {
   });
 
   const filteredInvoices = (invoices ?? []).filter((inv) => {
+    if (inv.fake_invoice) return false;
     const d = new Date(inv.createdAt);
     if (Number.isNaN(d.getTime())) return true;
     return isInRange(d);

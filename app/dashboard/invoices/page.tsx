@@ -137,7 +137,16 @@ export default function InvoicesPage() {
                   filtered.map((invoice, idx) => (
                     <Table.Tr key={invoice.id}>
                       <Table.Td>{idx + 1}</Table.Td>
-                      <Table.Td fw={500}>{invoice.invoice_number}</Table.Td>
+                      <Table.Td>
+                        <Group gap={6} wrap="nowrap">
+                          <Text fw={500}>{invoice.invoice_number}</Text>
+                          {invoice.fake_invoice && (
+                            <Badge color="red" variant="filled" size="sm">
+                              مسودة
+                            </Badge>
+                          )}
+                        </Group>
+                      </Table.Td>
                       <Table.Td>
                         {invoice.customer
                           ? `${invoice.customer.firstName} ${invoice.customer.lastName}`

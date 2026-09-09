@@ -138,6 +138,7 @@ export interface CeramicItem {
   sandouq_m2: number;
   width: number;
   height: number;
+  meter_by_height?: boolean;
   price: number;
   main_price: number;
   qr_code?: string;
@@ -156,6 +157,7 @@ export interface CreateCeramicItemDto {
   sandouq_m2: number;
   width: number;
   height: number;
+  meter_by_height?: boolean;
   price: number;
   main_price: number;
   type_id?: number;
@@ -213,6 +215,7 @@ export interface Invoice {
   delivery_price?: number;
   total_amount: number;
   type: InvoiceType;
+  fake_invoice?: boolean;
   customer_id: number;
   customer?: Customer;
   items?: InvoiceItem[];

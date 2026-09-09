@@ -20,6 +20,7 @@ import {
   Select,
   Badge,
   SimpleGrid,
+  Switch,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -37,7 +38,9 @@ import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
 import {
   formatCeramicDimensions,
-  getPieceAreaM2,
+  formatMeterByHeightHint,
+  getCeramicMeterUnitLabel,
+  getPieceCoverageMeters,
 } from "@/lib/ceramic-m2";
 
 function getApiErrorMessage(error: unknown, fallback: string): string {
@@ -56,6 +59,7 @@ type CeramicFormState = {
   sandouq_m2: number | string;
   width: number | string;
   height: number | string;
+  meter_by_height: boolean;
   price: number | string;
   main_price: number | string;
   type_id?: number;
@@ -78,6 +82,7 @@ function toCeramicPayload(form: CeramicFormState): CreateCeramicItemDto {
     sandouq_m2: toDecimal(form.sandouq_m2),
     width,
     height,
+    meter_by_height: Boolean(form.meter_by_height),
     price: toDecimal(form.price),
     main_price: toDecimal(form.main_price),
   };
@@ -97,6 +102,7 @@ const emptyForm: CeramicFormState = {
   sandouq_m2: "",
   width: "",
   height: "",
+  meter_by_height: false,
   price: "",
   main_price: "",
   type_id: undefined,
@@ -228,6 +234,7 @@ export default function CeramicsPage() {
       sandouq_m2: Number(item.sandouq_m2 ?? 0),
       width: Number(item.width),
       height: Number(item.height),
+      meter_by_height: Boolean(item.meter_by_height),
       price: Number(item.price),
       main_price: Number(item.main_price),
       type_id: item.type_id,
@@ -255,7 +262,9 @@ export default function CeramicsPage() {
     if (payload.bag_quantity <= 0) {
       notifications.show({
         title: "تحقق",
-        message: "يرجى إدخال مساحة الطبلية (م²)",
+        message: form.meter_by_height
+          ? "يرجى إدخال سعة الطبلية (م طولي)"
+          : "يرجى إدخال مساحة الطبلية (م²)",
         color: "orange",
       });
       return;
@@ -271,7 +280,9 @@ export default function CeramicsPage() {
     if (payload.sandouq_m2 <= 0) {
       notifications.show({
         title: "تحقق",
-        message: "يرجى إدخال مساحة الصندوق (م²)",
+        message: form.meter_by_height
+          ? "يرجى إدخال سعة الصندوق (م طولي)"
+          : "يرجى إدخال مساحة الصندوق (م²)",
         color: "orange",
       });
       return;
@@ -448,10 +459,15 @@ export default function CeramicsPage() {
     window.open(`/print/ceramics?${params.toString()}`, "_blank", "noopener,noreferrer");
   };
 
-  const piecePreview = getPieceAreaM2(
+  const piecePreview = getPieceCoverageMeters(
     Number(form.width) || 0,
     Number(form.height) || 0,
+    form.meter_by_height,
   );
+  const meterUnit = getCeramicMeterUnitLabel(form.meter_by_height);
+  const heightHint = form.meter_by_height
+    ? formatMeterByHeightHint(Number(form.height) || 0)
+    : "";
 
   return (
     <Box>
@@ -561,13 +577,13 @@ export default function CeramicsPage() {
                   <Table.Th>#</Table.Th>
                   <Table.Th>العنوان</Table.Th>
                   <Table.Th>النوع</Table.Th>
-                  <Table.Th>المخزون (م²)</Table.Th>
-                  <Table.Th>الطبلية (م²)</Table.Th>
-                  <Table.Th>الصندوق (م²)</Table.Th>
+                  <Table.Th>المخزون</Table.Th>
+                  <Table.Th>الطبلية</Table.Th>
+                  <Table.Th>الصندوق</Table.Th>
                   <Table.Th>المقاس</Table.Th>
-                  <Table.Th>مساحة القطعة</Table.Th>
-                  <Table.Th>السعر/م²</Table.Th>
-                  <Table.Th>سعر التكلفة/م²</Table.Th>
+                  <Table.Th>القطعة / الوضع</Table.Th>
+                  <Table.Th>السعر</Table.Th>
+                  <Table.Th>التكلفة</Table.Th>
                   <Table.Th>الإجراءات</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -585,26 +601,53 @@ export default function CeramicsPage() {
                     </Table.Td>
                   </Table.Tr>
                 ) : (
-                  filtered.map((item, idx) => (
+                  filtered.map((item, idx) => {
+                    const byHeight = Boolean(item.meter_by_height);
+                    const unit = getCeramicMeterUnitLabel(byHeight);
+                    const pieceCoverage = getPieceCoverageMeters(
+                      Number(item.width) || 0,
+                      Number(item.height) || 0,
+                      byHeight,
+                    );
+                    return (
                     <Table.Tr key={item.id}>
                       <Table.Td>{idx + 1}</Table.Td>
                       <Table.Td fw={500}>{item.title}</Table.Td>
                       <Table.Td>
                         {getProductTypeName(item.type_id, productTypes)}
                       </Table.Td>
-                      <Table.Td>{Number(item.quantity).toFixed(2)}</Table.Td>
-                      <Table.Td>{Number(item.bag_quantity).toFixed(2)}</Table.Td>
                       <Table.Td>
-                        {Number(item.sandouq_m2 ?? 0).toFixed(2)}
+                        {Number(item.quantity).toFixed(2)} {unit}
+                      </Table.Td>
+                      <Table.Td>
+                        {Number(item.bag_quantity).toFixed(2)} {unit}
+                      </Table.Td>
+                      <Table.Td>
+                        {Number(item.sandouq_m2 ?? 0).toFixed(2)} {unit}
                       </Table.Td>
                       <Table.Td>
                         {item.width}×{item.height} سم
                       </Table.Td>
                       <Table.Td>
-                        {getPieceAreaM2(item.width, item.height).toFixed(2)} م²
+                        <Stack gap={2}>
+                          <Text size="sm">
+                            {pieceCoverage.toFixed(2)} {unit}/قطعة
+                          </Text>
+                          <Badge
+                            size="xs"
+                            variant="light"
+                            color={byHeight ? "teal" : "gray"}
+                          >
+                            {byHeight ? "حسب الارتفاع" : "م² عادي"}
+                          </Badge>
+                        </Stack>
                       </Table.Td>
-                      <Table.Td>{Number(item.price).toFixed(2)}</Table.Td>
-                      <Table.Td>{Number(item.main_price).toFixed(2)}</Table.Td>
+                      <Table.Td>
+                        {Number(item.price).toFixed(2)} /{unit}
+                      </Table.Td>
+                      <Table.Td>
+                        {Number(item.main_price).toFixed(2)} /{unit}
+                      </Table.Td>
                       <Table.Td>
                         <Group gap="xs">
                           <ActionIcon
@@ -624,7 +667,8 @@ export default function CeramicsPage() {
                         </Group>
                       </Table.Td>
                     </Table.Tr>
-                  ))
+                    );
+                  })
                 )}
               </Table.Tbody>
             </Table>
@@ -651,9 +695,21 @@ export default function CeramicsPage() {
               }
             />
 
+            <Switch
+              label="المتر حسب الارتفاع (meter_by_height)"
+              description="عند التفعيل يُحسب المتر من الارتفاع فقط: ارتفاع 50 سم → كل قطعتين = 1 متر"
+              checked={form.meter_by_height}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  meter_by_height: e.currentTarget.checked,
+                })
+              }
+            />
+
             <Group grow>
               <NumberInput
-                label="المخزون (م²)"
+                label={`المخزون (${meterUnit})`}
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
@@ -661,7 +717,7 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, quantity: val })}
               />
               <NumberInput
-                label="مساحة الطبلية (م²)"
+                label={`سعة الطبلية (${meterUnit})`}
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
@@ -670,7 +726,7 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, bag_quantity: val })}
               />
               <NumberInput
-                label="مساحة الصندوق (م²)"
+                label={`سعة الصندوق (${meterUnit})`}
                 placeholder="0.00"
                 min={0}
                 decimalScale={2}
@@ -707,18 +763,25 @@ export default function CeramicsPage() {
             </Group>
 
             {piecePreview > 0 && (
-              <Text size="sm" c="dimmed">
-                مساحة القطعة من المقاس: {piecePreview.toFixed(2)} م² —{" "}
-                {formatCeramicDimensions(
-                  Number(form.width) || 0,
-                  Number(form.height) || 0,
-                )}
-              </Text>
+              <Stack gap={2}>
+                <Text size="sm" c="dimmed">
+                  تغطية القطعة: {piecePreview.toFixed(2)} {meterUnit} —{" "}
+                  {formatCeramicDimensions(
+                    Number(form.width) || 0,
+                    Number(form.height) || 0,
+                  )}
+                </Text>
+                {heightHint ? (
+                  <Text size="sm" c="teal">
+                    {heightHint}
+                  </Text>
+                ) : null}
+              </Stack>
             )}
 
             <Group grow>
               <NumberInput
-                label="سعر البيع (للمتر²)"
+                label={`سعر البيع (${meterUnit})`}
                 placeholder="0.00"
                 decimalScale={2}
                 min={0}
@@ -726,7 +789,7 @@ export default function CeramicsPage() {
                 onChange={(val) => setForm({ ...form, price: val })}
               />
               <NumberInput
-                label="سعر التكلفة (للمتر²)"
+                label={`سعر التكلفة (${meterUnit})`}
                 placeholder="0.00"
                 decimalScale={2}
                 min={0}

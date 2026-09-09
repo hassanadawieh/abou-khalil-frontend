@@ -1,3 +1,4 @@
+/** Classic piece area in m² from width×height (cm). */
 export function getPieceAreaM2(width: number, height: number): number {
   const w = Number(width) || 0;
   const h = Number(height) || 0;
@@ -5,15 +6,57 @@ export function getPieceAreaM2(width: number, height: number): number {
   return Number(((w * h) / 10000).toFixed(4));
 }
 
-/** m² per صندوق — uses the value entered on the product; falls back to piece area if empty. */
+/**
+ * Linear meters covered by one piece when meter_by_height is enabled.
+ * height 50cm → 0.5 m/piece → 2 pieces = 1 meter.
+ */
+export function getPieceLinearMeter(height: number): number {
+  const h = Number(height) || 0;
+  if (h <= 0) return 0;
+  return Number((h / 100).toFixed(4));
+}
+
+/**
+ * Meter coverage of one piece:
+ * - meter_by_height=true  → height_cm / 100 (linear meter)
+ * - meter_by_height=false → (width×height)/10000 (m²)
+ */
+export function getPieceCoverageMeters(
+  width: number,
+  height: number,
+  meterByHeight = false,
+): number {
+  if (meterByHeight) {
+    return getPieceLinearMeter(height);
+  }
+  return getPieceAreaM2(width, height);
+}
+
+/** How many pieces make 1 meter when using height-based mode. */
+export function getPiecesPerLinearMeter(height: number): number {
+  const perPiece = getPieceLinearMeter(height);
+  if (perPiece <= 0) return 0;
+  return Number((1 / perPiece).toFixed(4));
+}
+
+export function getCeramicMeterUnitLabel(meterByHeight?: boolean): string {
+  return meterByHeight ? "م طولي" : "م²";
+}
+
+export function getCeramicPriceUnitLabel(meterByHeight?: boolean): string {
+  return meterByHeight ? "للمتر الطولي" : "للمتر²";
+}
+
+/** m²/م per صندوق — uses stored value; falls back to piece coverage if empty. */
 export function getEffectiveSandouqM2(
   width: number,
   height: number,
   sandouqM2?: number,
+  meterByHeight = false,
 ): number {
   const stored = Number(sandouqM2) || 0;
   if (stored > 0) return stored;
-  return getPieceAreaM2(width, height);
+  return getPieceCoverageMeters(width, height, meterByHeight);
 }
 
 /** Full صناديق only (floor) — leftover becomes قطعة. */
@@ -32,10 +75,11 @@ export interface CeramicPreparationBreakdown {
   sandouqM2: number;
   pieceCount: number;
   pieceAreaM2: number;
+  meterByHeight?: boolean;
 }
 
 /**
- * Warehouse prep from ordered m² (as entered — no round-up).
+ * Warehouse prep from ordered meters (as entered — no round-up).
  * طبلية → صندوق → قطعة remainder.
  */
 export function calculateCeramicPreparation(
@@ -43,6 +87,7 @@ export function calculateCeramicPreparation(
   tabliyaM2: number,
   sandouqM2: number,
   pieceAreaM2: number,
+  meterByHeight = false,
 ): CeramicPreparationBreakdown {
   let remaining = Number((Number(orderedM2) || 0).toFixed(2));
 
@@ -65,7 +110,6 @@ export function calculateCeramicPreparation(
   if (safePieceArea > 0 && remaining > 0.001) {
     pieceCount = Math.ceil(remaining / safePieceArea - 1e-9);
   } else if (remaining > 0.001 && safePieceArea <= 0) {
-    // No piece size — keep remainder visible as 1 "unit" of leftover m²
     pieceCount = 0;
   }
 
@@ -77,33 +121,35 @@ export function calculateCeramicPreparation(
     sandouqM2: safeSandouqM2,
     pieceCount,
     pieceAreaM2: safePieceArea,
+    meterByHeight,
   };
 }
 
 export function formatCeramicPreparation(
   breakdown: CeramicPreparationBreakdown,
 ): string {
+  const unit = getCeramicMeterUnitLabel(breakdown.meterByHeight);
   const parts: string[] = [];
 
   if (breakdown.tabliyaCount > 0) {
     parts.push(
-      `${breakdown.tabliyaCount} طبلية (${(breakdown.tabliyaCount * breakdown.tabliyaM2).toFixed(2)} م²)`,
+      `${breakdown.tabliyaCount} طبلية (${(breakdown.tabliyaCount * breakdown.tabliyaM2).toFixed(2)} ${unit})`,
     );
   }
   if (breakdown.sandouqCount > 0) {
     parts.push(
-      `${breakdown.sandouqCount} صندوق (${(breakdown.sandouqCount * breakdown.sandouqM2).toFixed(2)} م²)`,
+      `${breakdown.sandouqCount} صندوق (${(breakdown.sandouqCount * breakdown.sandouqM2).toFixed(2)} ${unit})`,
     );
   }
   if (breakdown.pieceCount > 0) {
     const pieceM2 = Number(
       (breakdown.pieceCount * breakdown.pieceAreaM2).toFixed(2),
     );
-    parts.push(`${breakdown.pieceCount} قطعة (${pieceM2.toFixed(2)} م²)`);
+    parts.push(`${breakdown.pieceCount} قطعة (${pieceM2.toFixed(2)} ${unit})`);
   }
 
   if (parts.length === 0) {
-    return `${breakdown.orderedM2.toFixed(2)} م²`;
+    return `${breakdown.orderedM2.toFixed(2)} ${unit}`;
   }
 
   return parts.join(" + ");
@@ -150,6 +196,14 @@ export function formatSandouqCountLabel(
 
 export function formatCeramicDimensions(width: number, height: number): string {
   return `${Number(width) || 0}×${Number(height) || 0} سم`;
+}
+
+export function formatMeterByHeightHint(height: number): string {
+  const h = Number(height) || 0;
+  if (h <= 0) return "";
+  const perPiece = getPieceLinearMeter(h);
+  const piecesPerMeter = getPiecesPerLinearMeter(h);
+  return `كل قطعة = ${perPiece.toFixed(2)} م طولي — كل ${piecesPerMeter.toFixed(2)} قطعة ≈ 1 متر`;
 }
 
 export function cartItemKey(itemType: string, itemId: number): string {

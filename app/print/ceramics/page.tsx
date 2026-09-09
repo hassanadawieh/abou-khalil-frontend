@@ -21,7 +21,8 @@ import api from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
 import {
   formatCeramicDimensions,
-  getPieceAreaM2,
+  getCeramicMeterUnitLabel,
+  getPieceCoverageMeters,
 } from "@/lib/ceramic-m2";
 import type { CeramicItem, ProductType } from "@/types";
 import styles from "./page.module.css";
@@ -342,22 +343,26 @@ function PrintCeramicsContent() {
               <thead>
                 <tr>
                   <th style={{ width: "4%" }}>#</th>
-                  <th style={{ width: "16%" }}>المنتج</th>
-                  <th style={{ width: "10%" }}>النوع</th>
-                  <th style={{ width: "9%" }}>المخزون م²</th>
-                  <th style={{ width: "9%" }}>الطبلية م²</th>
-                  <th style={{ width: "9%" }}>الصندوق م²</th>
-                  <th style={{ width: "11%" }}>المقاس</th>
-                  <th style={{ width: "9%" }}>مساحة القطعة</th>
-                  <th style={{ width: "9%" }}>السعر/م²</th>
-                  <th style={{ width: "9%" }}>التكلفة/م²</th>
+                  <th style={{ width: "15%" }}>المنتج</th>
+                  <th style={{ width: "9%" }}>النوع</th>
+                  <th style={{ width: "8%" }}>الوضع</th>
+                  <th style={{ width: "9%" }}>المخزون</th>
+                  <th style={{ width: "9%" }}>الطبلية</th>
+                  <th style={{ width: "9%" }}>الصندوق</th>
+                  <th style={{ width: "10%" }}>المقاس</th>
+                  <th style={{ width: "9%" }}>القطعة</th>
+                  <th style={{ width: "9%" }}>السعر</th>
+                  <th style={{ width: "9%" }}>التكلفة</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((item, idx) => {
-                  const pieceArea = getPieceAreaM2(
+                  const byHeight = Boolean(item.meter_by_height);
+                  const unit = getCeramicMeterUnitLabel(byHeight);
+                  const pieceArea = getPieceCoverageMeters(
                     Number(item.width) || 0,
                     Number(item.height) || 0,
+                    byHeight,
                   );
                   return (
                     <tr key={item.id}>
@@ -365,13 +370,16 @@ function PrintCeramicsContent() {
                       <td>{item.title}</td>
                       <td>{getProductTypeName(item.type_id, productTypes)}</td>
                       <td className={styles.num}>
-                        {formatM2(Number(item.quantity))}
+                        {byHeight ? "حسب الارتفاع" : "م²"}
                       </td>
                       <td className={styles.num}>
-                        {formatM2(Number(item.bag_quantity))}
+                        {formatM2(Number(item.quantity))} {unit}
                       </td>
                       <td className={styles.num}>
-                        {formatM2(Number(item.sandouq_m2 ?? 0))}
+                        {formatM2(Number(item.bag_quantity))} {unit}
+                      </td>
+                      <td className={styles.num}>
+                        {formatM2(Number(item.sandouq_m2 ?? 0))} {unit}
                       </td>
                       <td className={styles.num}>
                         {formatCeramicDimensions(
@@ -379,7 +387,9 @@ function PrintCeramicsContent() {
                           Number(item.height) || 0,
                         )}
                       </td>
-                      <td className={styles.num}>{formatM2(pieceArea)}</td>
+                      <td className={styles.num}>
+                        {formatM2(pieceArea)} {unit}
+                      </td>
                       <td className={styles.num}>
                         ${formatMoney(Number(item.price))}
                       </td>
@@ -390,7 +400,7 @@ function PrintCeramicsContent() {
                   );
                 })}
                 <tr className={styles.totalsRow}>
-                  <td colSpan={3}>الإجمالي</td>
+                  <td colSpan={4}>الإجمالي</td>
                   <td className={styles.num}>{formatM2(totals.stockM2)}</td>
                   <td colSpan={6} />
                 </tr>

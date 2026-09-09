@@ -4,6 +4,7 @@ import { use, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Badge,
   Box,
   Button,
   Center,
@@ -24,8 +25,9 @@ import {
   calculateCeramicPreparation,
   formatCeramicPreparation,
   formatSandouqCountLabel,
+  getCeramicMeterUnitLabel,
   getEffectiveSandouqM2,
-  getPieceAreaM2,
+  getPieceCoverageMeters,
 } from "@/lib/ceramic-m2";
 import type { Invoice, InvoiceType } from "@/types";
 import styles from "./page.module.css";
@@ -122,12 +124,18 @@ export default function StandalonePrintInvoicePage({
         const width = Number(raw.width) || 0;
         const height = Number(raw.height) || 0;
         const tabliyaM2 = Number(raw.bag_quantity) || 0;
+        const meterByHeight = Boolean(raw.meter_by_height);
         sandouqCapacityM2 = getEffectiveSandouqM2(
           width,
           height,
           Number(raw.sandouq_m2) || 0,
+          meterByHeight,
         );
-        const pieceAreaM2 = getPieceAreaM2(width, height);
+        const pieceAreaM2 = getPieceCoverageMeters(
+          width,
+          height,
+          meterByHeight,
+        );
         sandouqCountLabel = formatSandouqCountLabel(
           quantity,
           sandouqCapacityM2 || 0,
@@ -139,6 +147,7 @@ export default function StandalonePrintInvoicePage({
             tabliyaM2,
             sandouqCapacityM2 || 0,
             pieceAreaM2,
+            meterByHeight,
           ),
         );
       }
@@ -148,13 +157,13 @@ export default function StandalonePrintInvoicePage({
         title: safeText(raw.title) || "-",
         quantity,
         squareMetersLabel: isCeramic
-          ? quantity.toFixed(2)
+          ? `${quantity.toFixed(2)} ${getCeramicMeterUnitLabel(Boolean(raw.meter_by_height))}`
           : String(quantity),
         place: safeText(raw.place) || "",
         preparationLabel,
         sandouqCapacityLabel:
           sandouqCapacityM2 != null && sandouqCapacityM2 > 0
-            ? sandouqCapacityM2.toFixed(2)
+            ? `${sandouqCapacityM2.toFixed(2)} ${getCeramicMeterUnitLabel(Boolean(raw.meter_by_height))}`
             : "-",
         sandouqCountLabel,
         unitPrice,
@@ -292,11 +301,20 @@ export default function StandalonePrintInvoicePage({
                   style={{ flexShrink: 0 }}
                 />
                 <div>
-                  <Title order={2} mb={8} c="gray.9">
-                    {template === "client" ? "فاتورة" : "كشف تجهيز"}
-                  </Title>
+                  <Group gap="sm" mb={8} align="center">
+                    <Title order={2} c="gray.9" mb={0}>
+                      {template === "client" ? "فاتورة" : "كشف تجهيز"}
+                      {invoice.fake_invoice ? " (مسودة)" : ""}
+                    </Title>
+                    {invoice.fake_invoice && (
+                      <Badge color="red" variant="filled" size="lg">
+                        مسودة
+                      </Badge>
+                    )}
+                  </Group>
                   <Text size="sm" c="dimmed" fw={500}>
                     رقم الفاتورة: {invoice.invoice_number}
+                    {invoice.fake_invoice ? " — مسودة" : ""}
                   </Text>
                   <Text size="sm" c="dimmed" fw={500}>
                     التاريخ: {formatInvoiceDate(invoice.createdAt)}
@@ -356,7 +374,7 @@ export default function StandalonePrintInvoicePage({
                     <th style={{ width: "12%" }}>متر مربع</th>
                     <th style={{ width: "16%" }}>مكان المنتج</th>
                     <th style={{ width: "14%" }}>سعة الصندوق m²</th>
-                    <th style={{ width: "44%" }}>التجهيز</th>
+                    <th style={{ width: "44%" }}>عدد الصناديق لتجهيز</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -366,7 +384,7 @@ export default function StandalonePrintInvoicePage({
                       <td>{it.squareMetersLabel}</td>
                       <td>{it.place || "-"}</td>
                       <td>{it.isCeramic ? it.sandouqCapacityLabel : "-"}</td>
-                      <td>{it.isCeramic ? it.preparationLabel : "-"}</td>
+                      <td>{it.isCeramic ? it.sandouqCountLabel : "-"}</td>
                     </tr>
                   ))}
                 </tbody>
