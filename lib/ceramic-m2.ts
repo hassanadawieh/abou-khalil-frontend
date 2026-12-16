@@ -210,6 +210,49 @@ export function cartItemKey(itemType: string, itemId: number): string {
   return `${itemType}-${itemId}`;
 }
 
+/** Sum ceramic stock quantities (already stored as meters). */
+export function sumCeramicStockMeters(
+  items: Array<{ quantity?: number | string; meter_by_height?: boolean }>,
+): {
+  total: number;
+  m2: number;
+  linear: number;
+  products: number;
+} {
+  let total = 0;
+  let m2 = 0;
+  let linear = 0;
+
+  for (const item of items) {
+    const qty = Number(item.quantity) || 0;
+    total += qty;
+    if (Boolean(item.meter_by_height)) {
+      linear += qty;
+    } else {
+      m2 += qty;
+    }
+  }
+
+  return {
+    total: Number(total.toFixed(2)),
+    m2: Number(m2.toFixed(2)),
+    linear: Number(linear.toFixed(2)),
+    products: items.length,
+  };
+}
+
+export function formatCeramicStockMetersSummary(stock: {
+  total: number;
+  m2: number;
+  linear: number;
+}): string {
+  const parts: string[] = [];
+  if (stock.m2 > 0) parts.push(`${stock.m2.toFixed(2)} م²`);
+  if (stock.linear > 0) parts.push(`${stock.linear.toFixed(2)} م طولي`);
+  if (parts.length === 0) return "0.00 م²";
+  return parts.join(" + ");
+}
+
 /** Allow typing decimals while editing; empty string stays empty. */
 export function sanitizeCeramicQtyDraft(raw: string): string {
   const cleaned = String(raw ?? "").replace(/[^\d.]/g, "");

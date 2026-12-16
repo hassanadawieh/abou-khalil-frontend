@@ -38,9 +38,11 @@ import type { CeramicItem, CreateCeramicItemDto, ProductType } from "@/types";
 import ConfirmDeleteModal from "@/components/confirm-delete-modal";
 import {
   formatCeramicDimensions,
+  formatCeramicStockMetersSummary,
   formatMeterByHeightHint,
   getCeramicMeterUnitLabel,
   getPieceCoverageMeters,
+  sumCeramicStockMeters,
 } from "@/lib/ceramic-m2";
 
 function getApiErrorMessage(error: unknown, fallback: string): string {
@@ -416,6 +418,11 @@ export default function CeramicsPage() {
     productTypes,
   ]);
 
+  const filteredStockMeters = useMemo(
+    () => sumCeramicStockMeters(filtered),
+    [filtered],
+  );
+
   const handleSizeFilterChange = (value: string | null) => {
     setFilterSize(value);
     if (!value) return;
@@ -673,6 +680,45 @@ export default function CeramicsPage() {
               </Table.Tbody>
             </Table>
           </ScrollArea>
+
+          <Paper
+            mt="md"
+            p="md"
+            radius="md"
+            withBorder
+            style={{
+              background:
+                "linear-gradient(90deg, rgba(139,92,246,0.08) 0%, rgba(255,255,255,0.9) 55%)",
+              borderColor: "var(--mantine-color-violet-2)",
+            }}
+          >
+            <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+              <Stack gap={2}>
+                <Text size="sm" c="dimmed" fw={600}>
+                  إجمالي الأمتار في المخزون
+                  {hasActiveFilters ? " (حسب التصفية)" : ""}
+                </Text>
+                <Text fw={800} size="xl" c="violet.8">
+                  {formatCeramicStockMetersSummary(filteredStockMeters)}
+                </Text>
+              </Stack>
+              <Group gap="sm" wrap="wrap">
+                <Badge size="lg" variant="light" color="violet">
+                  {filteredStockMeters.products} منتج
+                </Badge>
+                {filteredStockMeters.m2 > 0 && (
+                  <Badge size="lg" variant="outline" color="gray">
+                    {filteredStockMeters.m2.toFixed(2)} م²
+                  </Badge>
+                )}
+                {filteredStockMeters.linear > 0 && (
+                  <Badge size="lg" variant="outline" color="teal">
+                    {filteredStockMeters.linear.toFixed(2)} م طولي
+                  </Badge>
+                )}
+              </Group>
+            </Group>
+          </Paper>
         </Box>
       </Paper>
 

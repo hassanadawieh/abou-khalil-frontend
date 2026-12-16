@@ -34,6 +34,7 @@ import {
   IconX,
   IconTruck,
   IconDatabaseExport,
+  IconRuler2,
 } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { useQuery } from "@tanstack/react-query";
@@ -479,8 +480,8 @@ export default function BalancePage() {
         </Group>
       </Paper>
 
-      {/* ──── ROW 1 : All products, Ceramics, Healthy ──── */}
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="lg" mb="lg">
+      {/* ──── ROW 1 : All products, Ceramics, Healthy, Ceramic stock meters ──── */}
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg" mb="lg">
         {/* 1 – All Products */}
         <StatCard
           icon={<IconShoppingCart size={28} />}
@@ -512,6 +513,26 @@ export default function BalancePage() {
           sub={`التكلفة: ${currency(balance?.healthy.main_price ?? 0)}`}
           badge={`الربح: ${currency(balance?.healthy.amount ?? 0)}`}
           badgeColor="green"
+        />
+
+        {/* 4 – Ceramic stock meters */}
+        <StatCard
+          icon={<IconRuler2 size={28} />}
+          color="grape"
+          title="مخزون السيراميك (أمتار)"
+          main={`${Number(balance?.ceramics.stock_meters ?? 0).toFixed(2)} م`}
+          sub={[
+            Number(balance?.ceramics.stock_meters_m2 ?? 0) > 0
+              ? `${Number(balance?.ceramics.stock_meters_m2 ?? 0).toFixed(2)} م²`
+              : null,
+            Number(balance?.ceramics.stock_meters_linear ?? 0) > 0
+              ? `${Number(balance?.ceramics.stock_meters_linear ?? 0).toFixed(2)} م طولي`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "لا يوجد مخزون"}
+          badge={`${balance?.ceramics.products_count ?? 0} منتج`}
+          badgeColor="grape"
         />
       </SimpleGrid>
 

@@ -243,12 +243,20 @@ export interface BalanceCategoryData {
   amount: number;
 }
 
+export interface BalanceCeramicsData extends BalanceCategoryData {
+  /** Total stock meters (m² + linear combined). */
+  stock_meters?: number;
+  stock_meters_m2?: number;
+  stock_meters_linear?: number;
+  products_count?: number;
+}
+
 export interface BalanceSoldCategory extends BalanceCategoryData {
   quantity: number;
 }
 
 export interface BalanceData {
-  ceramics: BalanceCategoryData;
+  ceramics: BalanceCeramicsData;
   healthy: BalanceCategoryData;
   sold: {
     ceramics: BalanceSoldCategory;
